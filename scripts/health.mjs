@@ -51,15 +51,20 @@ await check(6, "Alpaca market data", async () => {
   return `${b.bars?.length ?? 0} bars, ${n.news?.length ?? 0} news`;
 });
 await check(7, "Gemini keys", async () => {
-  const model = E.GEMINI_MODEL || "gemini-3.5-flash"; const ok = [];
+  // Owner decision 15 Dec 2026: run on keys 2 and 3; key 1 was rejected as invalid.
+  // Pass when at least 2 keys answer; key 1 is reported but does not fail the check.
+  const model = E.GEMINI_MODEL || "gemini-3.5-flash"; const ok = []; const bad = [];
   for (const i of [1, 2, 3]) {
-    const r = await j(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-      method: "POST", headers: { "x-goog-api-key": E[`GEMINI_API_KEY_${i}`], "Content-Type": "application/json" },
-      body: JSON.stringify({ contents: [{ parts: [{ text: 'Reply with JSON {"ok":true}' }] }], generationConfig: { temperature: 0, responseMimeType: "application/json" } }),
-    });
-    if (!r.candidates?.length) throw new Error(`key ${i}: no candidates`); ok.push(i);
+    try {
+      const r = await j(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+        method: "POST", headers: { "x-goog-api-key": E[`GEMINI_API_KEY_${i}`], "Content-Type": "application/json" },
+        body: JSON.stringify({ contents: [{ parts: [{ text: 'Reply with JSON {"ok":true}' }] }], generationConfig: { temperature: 0, responseMimeType: "application/json" } }),
+      });
+      if (!r.candidates?.length) throw new Error("no candidates"); ok.push(i);
+    } catch { bad.push(i); }
   }
-  return `keys ${ok.join(",")} answered (${model})`;
+  if (ok.length < 2) throw new Error(`only keys ${ok.join(",") || "none"} answered`);
+  return `keys ${ok.join(",")} answered (${model})${bad.length ? `; key ${bad.join(",")} unavailable (expected: key 1)` : ""}`;
 });
 const gmailToken = async () => {
   const body = new URLSearchParams({ client_id: E.GMAIL_CLIENT_ID, client_secret: E.GMAIL_CLIENT_SECRET, refresh_token: E.GMAIL_REFRESH_TOKEN, grant_type: "refresh_token" });

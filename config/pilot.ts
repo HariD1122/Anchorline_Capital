@@ -64,6 +64,8 @@ export const PILOT = {
   // Key 1 was rejected as invalid on every model and endpoint tried.
   geminiModel: "gemini-3.5-flash",
   geminiFallbackModel: "gemini-3.5-flash-lite",
+  // Owner decision 15 Dec 2026: run on keys 2 and 3 only. Failover skips key 1.
+  geminiKeysInUse: [2, 3] as readonly number[],
 
   // Gemini pricing used only for the running-cost estimate (item 22), USD per 1M tokens.
   // Confirm against the current list price of the model chosen at build time.
