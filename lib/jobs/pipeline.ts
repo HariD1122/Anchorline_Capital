@@ -39,23 +39,32 @@ export async function runPipeline(ctx: PipelineCtx) {
   const { store, now } = ctx; const session = sessionDate(now);
   if (!isTradingDay(ctx.cal, session)) { await store.audit("pipeline", "skipped: market closed", { session }); return { status: "closed" as const, shortlist: [] as string[] }; }
 
-  // 1. Retention: delete the previous run's news before fetching new items. (On closed days we returned above, so the last run's news stays.)
-  const purged = await store.purgeNews();
-  await store.audit("pipeline", "purged previous news", { purged });
-
-  // 2. Fetch (one failing source never stops the others), pre-filter, store.
-  const sources = await store.activeSources();
-  const fetched = await fetchAll(sources, now, ctx.fetchFn, ctx.env);
-  for (const e of fetched.errors) await store.audit("pipeline", "source unavailable", e);
-  const { kept, dropped } = prefilter(fetched.items, now);
-  const rows = await store.insertNews(kept.map((k: RawItem) => toNewsRow(k, session)));
-  await store.audit("pipeline", "news ready", { fetched: fetched.items.length, kept: rows.length, dropped });
+  // Resumable: progress is tracked so a timeout resumes instead of restarting (and never re-purges mid-run).
+  const prog = await store.getSetting<{ session: string; stage: "fetched" | "complete" }>("pipeline_progress");
+  if (prog?.session === session && prog.stage === "complete") { await store.audit("pipeline", "skipped: today's pipeline already complete", { session }); return { status: "complete" as const, shortlist: [] as string[] }; }
+  const resume = prog?.session === session && prog.stage === "fetched";
+  let rows: NewsRow[]; const fetchedErrors: { source: string; error: string }[] = [];
+  if (resume) { rows = await store.newsItems(); await store.audit("pipeline", "resuming after interruption", { session, items: rows.length }); }
+  else {
+    // 1. Retention: delete the previous run's news before fetching new items. (On closed days we returned above, so the last run's news stays.)
+    const purged = await store.purgeNews();
+    await store.audit("pipeline", "purged previous news", { purged });
+    // 2. Fetch (one failing source never stops the others), pre-filter, store.
+    const sources = await store.activeSources();
+    const fetched = await fetchAll(sources, now, ctx.fetchFn, ctx.env);
+    for (const e of fetched.errors) { await store.audit("pipeline", "source unavailable", e); fetchedErrors.push(e); }
+    const { kept, dropped } = prefilter(fetched.items, now);
+    rows = await store.insertNews(kept.map((k: RawItem) => toNewsRow(k, session)));
+    await store.audit("pipeline", "news ready", { fetched: fetched.items.length, kept: rows.length, dropped });
+    await store.setSetting("pipeline_progress", { session, stage: "fetched" });
+  }
 
   // 3. Extraction, 10 per call.
   const ex = new Map<string, Extraction & { verified: boolean }>();
   let extractionStopped: string | null = null;
-  for (let i = 0; i < rows.length; i += PILOT.itemsPerGeminiCall) {
-    const batch = rows.slice(i, i + PILOT.itemsPerGeminiCall) as (NewsRow & { id: string })[];
+  const todo = rows.filter((r) => !r.extraction) as (NewsRow & { id: string })[];
+  for (let i = 0; i < todo.length; i += PILOT.itemsPerGeminiCall) {
+    const batch = todo.slice(i, i + PILOT.itemsPerGeminiCall);
     try { for (const [id, e] of await extractBatch(store, batch, { fetchFn: ctx.fetchFn, env: ctx.env, minGapMs: ctx.gapMs, sleep: ctx.sleep })) { ex.set(id, e); await store.updateNews(id, { ticker: e.ticker ?? undefined, extraction: e }); } }
     catch (e) {
       if (e instanceof AllKeysFailed) { extractionStopped = e.message; await store.audit("pipeline", "extraction stopped for the day: all Gemini keys failed", { error: e.message }); break; }
@@ -66,9 +75,9 @@ export async function runPipeline(ctx: PipelineCtx) {
 
   // 4. Candidates: one per ticker (the newest positive, verified event).
   const byTicker = new Map<string, { row: NewsRow & { id: string }; e: Extraction & { verified: boolean } }>();
-  const all = rows as (NewsRow & { id: string })[];
+  const all = (await store.newsItems()) as (NewsRow & { id: string })[];
   for (const row of all) {
-    const e = ex.get(row.id); if (!e) continue;
+    const e = ex.get(row.id) ?? (row.extraction as (Extraction & { verified: boolean }) | undefined); if (!e) continue;
     const ticker = e.ticker ?? row.ticker ?? null;
     if (!ticker) continue; // items with no company or ticker are dropped
     const cur = byTicker.get(ticker);
@@ -83,7 +92,9 @@ export async function runPipeline(ctx: PipelineCtx) {
   const gradeA: { sigId: string; ticker: string; c1: number; c2: number; total: number; last: number; reason: string; source: string }[] = [];
   const scored: { signalId: string; ticker: string; total: number; grade: string; decision: string }[] = [];
 
+  const already = new Set((await store.signals(session)).map((x) => x.ticker));
   for (const [ticker, { row, e }] of byTicker) {
+    if (already.has(ticker)) continue;
     const src = (await store.source(row.source_name)) ?? { trust: PILOT.trustStart };
     const edgar8k = all.some((n) => n.source_name === "SEC EDGAR" && (n.ticker === ticker || ex.get(n.id!)?.ticker === ticker) && /^8-K/i.test(n.title));
     const upgrade = all.some((n) => (n.ticker === ticker || ex.get(n.id!)?.ticker === ticker) && /analyst/i.test(`${n.title} ${n.excerpt ?? ""}`) && /upgrad/i.test(n.title) && hoursSince(n.published_at, now) <= 48);
@@ -116,6 +127,7 @@ export async function runPipeline(ctx: PipelineCtx) {
     if (d.approved) { day.newBuysToday++; day.boughtToday.push(g.ticker); pf.cash -= d.order!.qty * d.order!.limitPrice; }
   }
   const shortlist = scored.filter((x) => x.decision === "planned").map((x) => x.ticker);
+  if (!extractionStopped) await store.setSetting("pipeline_progress", { session, stage: "complete" });
   await store.audit("pipeline", "pipeline complete", { session, month: monthOf(session), items: rows.length, candidates: byTicker.size, shortlist });
-  return { status: "ok" as const, shortlist, sourceErrors: fetched.errors, extractionStopped };
+  return { status: "ok" as const, shortlist, sourceErrors: fetchedErrors, extractionStopped };
 }
