@@ -83,6 +83,7 @@ export function approveBuy(c: BuyCandidate, p: Portfolio, day: DayState, r: Risk
   if (day.newBuysToday >= r.maxNewBuysPerDay) why.push(`daily cap of ${r.maxNewBuysPerDay} new buys reached`);
   if (dailyLossLimitHit(p, r)) why.push("daily loss limit hit; no new buys today");
   if (!(c.lastPrice > 0) || !(p.value > 0)) why.push("no valid price or portfolio value");
+  if (!c.signalId?.trim() || !c.reason?.trim() || !c.sourceName?.trim()) why.push("every order must carry a signal id, a reason and a source name");
   if (why.length) return { approved: false, reasons: why };
 
   const limit = limitPriceFor(c.lastPrice, r);

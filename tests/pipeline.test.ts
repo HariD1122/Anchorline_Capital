@@ -52,6 +52,17 @@ test("gemini: a quota error switches keys, logs the switch, and token use is wri
   assert.equal(store.llm.length, 1);
 });
 
+test("gemini: a broken or revoked key (Google answers 400 API_KEY_INVALID) also fails over; other 400s do not", async () => {
+  const store = new MemoryStore(); await store.setSetting("active_gemini_key", "Key 2");
+  const bad = JSON.stringify({ error: { code: 400, message: "API key not valid. Please pass a valid API key.", status: "INVALID_ARGUMENT", details: [{ reason: "API_KEY_INVALID" }] } });
+  const f = (async (_u: string, init: RequestInit) => (init.headers as Record<string, string>)["x-goog-api-key"] === "k2" ? new Response(bad, { status: 400 }) : gem({ ok: true })) as unknown as typeof fetch;
+  const r = await callGemini(store, z.object({ ok: z.boolean() }), { purpose: "report", prompt: "x", fetchFn: f, env: ENV, minGapMs: 0, sleep: noSleep });
+  assert.equal(r.ok, true); assert.equal(await store.getSetting("active_gemini_key"), "Key 3");
+  const s2 = new MemoryStore();
+  const g = (async () => new Response(JSON.stringify({ error: { code: 400, message: "Invalid JSON payload" } }), { status: 400 })) as unknown as typeof fetch;
+  await assert.rejects(callGemini(s2, z.object({ ok: z.boolean() }), { purpose: "report", prompt: "x", fetchFn: g, env: ENV, minGapMs: 0, sleep: noSleep }), /Gemini 400/);
+});
+
 test("gemini: all keys failing raises AllKeysFailed; malformed output is retried once then rejected", async () => {
   const store = new MemoryStore();
   await assert.rejects(callGemini(store, z.object({ ok: z.boolean() }), { purpose: "report", prompt: "x", fetchFn: (async () => new Response("x", { status: 429 })) as unknown as typeof fetch, env: ENV, minGapMs: 0, sleep: noSleep }), AllKeysFailed);

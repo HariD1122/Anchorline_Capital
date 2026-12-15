@@ -173,3 +173,8 @@ test("nyToUtc handles standard and daylight time", () => {
   assert.equal(nyToUtc("2026-12-16", "09:30").toISOString(), "2026-12-16T14:30:00.000Z");
   assert.equal(nyToUtc("2027-03-15", "09:30").toISOString(), "2027-03-15T13:30:00.000Z");
 });
+
+test("rule engine: an order without a signal id, reason or source name is never approved", () => {
+  for (const o of [{ signalId: "" }, { reason: " " }, { sourceName: "" }]) assert.equal(approveBuy(cand(o), pf(), day0).approved, false, JSON.stringify(o));
+  assert.equal(approveBuy(cand(), pf(), day0).approved, true);
+});

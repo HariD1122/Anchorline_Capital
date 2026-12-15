@@ -27,7 +27,11 @@ let lastCallAt = 0;
 const defaultSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const label = (n: number) => `Key ${n}`;
 
-function isKeyFailure(status: number) { return status === 429 || status === 401 || status === 403 || status >= 500; }
+// A key problem moves on to the next key: quota (429), auth (401/403), server errors (5xx), and Google's
+// "API key not valid / expired" answer, which arrives as 400 INVALID_ARGUMENT rather than 401.
+function isKeyFailure(status: number, body = "") {
+  return status === 429 || status === 401 || status === 403 || status >= 500 || (status === 400 && /API_KEY_INVALID|API key not valid|API key expired/i.test(body));
+}
 
 export async function callGemini<T>(store: Store, schema: z.ZodType<T>, o: GeminiOpts): Promise<T> {
   const env = o.env ?? process.env; const f = o.fetchFn ?? fetch; const sleep = o.sleep ?? defaultSleep;
@@ -52,9 +56,9 @@ export async function callGemini<T>(store: Store, schema: z.ZodType<T>, o: Gemin
         }),
       });
       if (!res.ok) {
-        const body = (await res.text()).slice(0, 160);
+        const full = await res.text(); const body = full.slice(0, 160);
         errors.push(`${label(n)}: ${res.status}`);
-        if (isKeyFailure(res.status)) {
+        if (isKeyFailure(res.status, full)) {
           const next = order[idx + 1];
           if (next) { await store.audit("gemini", "key failover", { from: label(n), to: label(next), status: res.status, body }); await store.setSetting("active_gemini_key", label(next)); }
           break; // next key
