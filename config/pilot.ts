@@ -42,7 +42,10 @@ export const PILOT = {
   itemsPerGeminiCall: 10,
 
   // Scoring condition 7: minimum average daily dollar volume (open decision 23).
-  // Set by the owner to $20M on 15 Dec 2026. null would block scoring.
+  // Set by the owner to $20M on 15 Dec 2026, applied to RAW Alpaca IEX dollar volume (owner's
+  // explicit choice). IEX is only ~2-3% of US volume, so very few stocks will pass condition 7;
+  // expect most signals to lose its 10 points. Lower this number if that proves too strict.
+  // null would block scoring.
   minAvgDailyDollarVolume: 20_000_000 as number | null,
   maxGapPct: 0.08,
 

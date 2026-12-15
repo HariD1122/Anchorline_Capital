@@ -14,6 +14,7 @@ export interface OrderRow {
   quantity: number | null; status: string; filled_price: number | null; filled_at: string | null;
 }
 export interface SourceRow { id?: string; name: string; kind: string; feed_url: string | null; active: boolean; trust: number; wins: number; losses: number }
+export interface NewsRow { id?: string; run_date: string; source_name: string; url: string; title: string; published_at: string; excerpt: string | null; ticker?: string | null; extraction?: unknown }
 export interface PortfolioRow { session_date: string; portfolio_value: number; cash: number; day_pnl: number; total_pnl: number; completed_trades: number; running_cost: number }
 
 export interface Store {
@@ -34,6 +35,16 @@ export interface Store {
   costForSession(session: string): Promise<number>;
   audit(job: string, action: string, detail?: unknown): Promise<void>;
   raiseAlert(kind: string, message: string): Promise<void>;
+  getSetting<T = unknown>(key: string): Promise<T | null>;
+  setSetting(key: string, value: unknown): Promise<void>;
+  logLlm(row: { key_label: string; model: string; purpose: string; input_tokens: number; output_tokens: number; estimated_cost: number }): Promise<void>;
+  /** Delete every news item from the previous run (source, link, content). */
+  purgeNews(): Promise<number>;
+  insertNews(items: NewsRow[]): Promise<NewsRow[]>;
+  newsItems(): Promise<NewsRow[]>;
+  updateNews(id: string, patch: Partial<NewsRow>): Promise<void>;
+  insertSignal(s: Omit<SignalRow, "id"> & { id?: string }): Promise<SignalRow>;
+  activeSources(): Promise<SourceRow[]>;
   /** Job lock: returns a release function, or null if a copy of this job is already running. */
   lock(job: string, session?: string): Promise<null | ((status: "done" | "failed" | "skipped", error?: string) => Promise<void>)>;
 }
@@ -73,6 +84,16 @@ export class MemoryStore implements Store {
   async costForSession(d: string) { return this.costs.get(d) ?? 0; }
   async audit(job: string, action: string, detail?: unknown) { this.auditLog.push({ job, action, detail }); }
   async raiseAlert(kind: string, message: string) { this.alerts.push({ kind, message }); }
+  settings = new Map<string, unknown>(); llm: unknown[] = []; newsList: NewsRow[] = [];
+  async getSetting<T>(k: string) { return (this.settings.get(k) as T) ?? null; }
+  async setSetting(k: string, v: unknown) { this.settings.set(k, v); }
+  async logLlm(r: { key_label: string; model: string; purpose: string; input_tokens: number; output_tokens: number; estimated_cost: number }) { this.llm.push(r); }
+  async purgeNews() { const n = this.newsList.length; this.newsList = []; return n; }
+  async insertNews(items: NewsRow[]) { const out: NewsRow[] = []; for (const i of items) { if (this.newsList.some((x) => x.url === i.url)) continue; const row = { ...i, id: uid() }; this.newsList.push(row); out.push(row); } return out; }
+  async newsItems() { return this.newsList; }
+  async updateNews(id: string, p: Partial<NewsRow>) { Object.assign(this.newsList.find((n) => n.id === id)!, p); }
+  async insertSignal(s: Omit<SignalRow, "id"> & { id?: string }) { const row = { ...s, id: s.id ?? uid() } as SignalRow; this.signalsList.push(row); return row; }
+  async activeSources() { return this.sourcesList.filter((s) => s.active); }
   async lock(job: string, session?: string) {
     if (this.running.has(job)) return null;
     this.running.add(job);
