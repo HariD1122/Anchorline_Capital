@@ -1,6 +1,7 @@
 // Decides whether a scheduled call is actually due, and runs the job under the lock.
 // pg_cron fires at fixed UTC times; because the US session moves against UTC when daylight saving
 // changes, the schedule lists both UTC variants and this gate runs the job only at the right moment.
+import { PILOT } from "../config/pilot.ts";
 import type { Broker } from "./broker.ts";
 import { runLocked, runOrders, cancelUnfilled, runMonitor, runExits, runCloseOut, type Ctx } from "./jobs/trading.ts";
 import { runPipeline, type MarketData } from "./jobs/pipeline.ts";
@@ -20,8 +21,14 @@ const WINDOW_MIN = 25;
 const within = (now: Date, from: Date, minutes: number) => now >= from && now.getTime() <= from.getTime() + minutes * 60000;
 
 /** True when `job` should run at `now`. Closed days are decided inside the job (and logged there). */
-export function isDue(job: JobName, now: Date, cal: CalDay[]): boolean {
+export function isDue(job: JobName, now: Date, cal: CalDay[], opts: { ignorePilotWindow?: boolean } = {}): boolean {
   if (job === "inbox") return true;
+  const session = sessionDate(now);
+  // Nothing trades or emails before the pilot starts; no new buys or plans after it ends (exits and close-out still finish open positions).
+  if (!opts.ignorePilotWindow) {
+    if (job !== "monthly" && session < PILOT.pilotStart) return false;
+    if ((job === "pipeline" || job === "orders") && session > PILOT.pilotEnd) return false;
+  }
   if (job === "monthly") return monthlyDue(now);
   const day = findDay(cal, sessionDate(now));
   if (!day) return true; // not a trading day: let the job run so it logs "market closed" (the report sends no email)

@@ -18,9 +18,9 @@ test("scheduler gate: each job is due at its moment in winter and moves with US 
   assert.equal(isDue("report", at("2026-12-16T13:30:00Z"), cal), true);
   assert.equal(isDue("orders", at("2026-12-16T14:45:00Z"), cal), true);
   assert.equal(isDue("closeout", at("2026-12-16T21:30:00Z"), cal), true);
-  assert.equal(isDue("pipeline", at("2027-03-15T11:30:00Z"), cal), true); // summer: open is 13:30 UTC (7:00 pm IST)
-  assert.equal(isDue("pipeline", at("2027-03-15T12:30:00Z"), cal), false);
-  assert.equal(isDue("orders", at("2027-03-15T13:45:00Z"), cal), true);
+  assert.equal(isDue("pipeline", at("2027-03-15T11:30:00Z"), cal, { ignorePilotWindow: true }), true); // summer: open is 13:30 UTC (7:00 pm IST)
+  assert.equal(isDue("pipeline", at("2027-03-15T12:30:00Z"), cal, { ignorePilotWindow: true }), false);
+  assert.equal(isDue("orders", at("2027-03-15T13:45:00Z"), cal, { ignorePilotWindow: true }), true);
 });
 
 test("scheduler gate: monitor runs only while the market is open; exits at 1:30 am IST, or 11:00 pm IST on an early close", () => {
@@ -80,4 +80,13 @@ test("end-to-end dry run: purge to close-out on a fake broker and simulated cloc
   assert.ok(store.runs.every((r) => r.status === "done"));
   // a call that is not due does nothing
   assert.equal((await runJob("pipeline", rt, at("2026-12-16T15:00:00Z"))).skipped, "not due");
+});
+
+test("pilot window: no job runs before 16 Dec; no new plans or buys after 30 Dec; exits still run after", () => {
+  const c: CalDay[] = [d("2026-12-15"), d("2026-12-16"), d("2026-12-31"), d("2027-01-04")];
+  for (const j of ["pipeline", "report", "orders", "monitor", "exits", "closeout"] as const) assert.equal(isDue(j, at("2026-12-15T14:45:00Z"), c), false, j);
+  assert.equal(isDue("pipeline", at("2026-12-31T12:30:00Z"), c), false);
+  assert.equal(isDue("orders", at("2026-12-31T14:45:00Z"), c), false);
+  assert.equal(isDue("exits", at("2026-12-31T20:00:00Z"), c), true);
+  assert.equal(isDue("closeout", at("2026-12-31T21:30:00Z"), c), true);
 });
