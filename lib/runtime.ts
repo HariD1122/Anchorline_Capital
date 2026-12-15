@@ -3,6 +3,7 @@ import { AlpacaBroker } from "./broker.ts";
 import type { Runtime } from "./dispatch.ts";
 import { AlpacaMarketData } from "./jobs/pipeline.ts";
 import { GmailMail } from "./mail.ts";
+import { supabaseMonthlyIO } from "./monthly-io.ts";
 import { SupabaseStore } from "./supabase-store.ts";
 
 export async function buildRuntime(now = new Date()): Promise<Runtime> {

@@ -48,6 +48,11 @@ export default function Dashboard() {
   );
 }
 
+function ExportPdf({ who }: { who: string }) {
+  const [m, setM] = useState("");
+  return <span className="row" style={{ gap: 6, justifyContent: "flex-end" }}><input type="month" value={m} onChange={(e) => setM(e.target.value)} aria-label="Month to export" /><a className="btn" href={`/api/export/${who}${m ? `?month=${m}` : ""}`}>Export PDF</a></span>;
+}
+
 function Karthik({ d, L }: { d: Data; L: Row | null }) {
   const [openId, setOpenId] = useState<string | null>(null);
   const bd = (t: string) => d.breakdown.find((b) => b.ticker === t);
@@ -63,7 +68,7 @@ function Karthik({ d, L }: { d: Data; L: Row | null }) {
         {d.open.map((o) => <tr key={o.ticker}><td><b>{o.ticker}</b> <span className="mut">{o.company}</span></td><td>{o.day_held} of 3</td><td>{usd(o.market_value)}</td><td>{Number(o.pct_of_portfolio).toFixed(1)}%</td><td className={cls(o.unrealised_pnl)}>{sgn(o.unrealised_pnl)}</td></tr>)}
       </tbody></table></div> : <div className="empty">No open positions.</div>}
     </div>
-    <div className="panel"><div className="row"><h2>Trade log</h2><a className="btn" href="/api/export/karthik">Export PDF</a></div>
+    <div className="panel"><div className="row"><h2>Trade log</h2><ExportPdf who="karthik" /></div>
       {d.trades.length ? <div className="scroll"><table><thead><tr><th>Date</th><th>Ticker</th><th>Side</th><th>Price</th><th>P&amp;L</th><th>Score</th></tr></thead><tbody>
         {d.trades.map((t) => <>
           <tr key={t.trade_id + t.side} style={{ cursor: "pointer" }} onClick={() => setOpenId(openId === t.trade_id + t.side ? null : t.trade_id + t.side)}>
@@ -104,7 +109,7 @@ function Anand({ d, L, completed }: { d: Data; L: Row | null; completed: Row[] }
       <div className="card"><div className="l">Completed trades</div><div className="v">{L?.completed_trades ?? 0} of 20</div></div>
     </div>
     <div className="panel"><h2>Portfolio value</h2><Chart label="Portfolio value" pts={d.history.map((r) => ({ x: r.session_date, y: Number(r.portfolio_value) }))} /></div>
-    <div className="panel"><div className="row"><h2>Completed trades</h2><a className="btn" href="/api/export/anand">Export PDF</a></div>
+    <div className="panel"><div className="row"><h2>Completed trades</h2><ExportPdf who="anand" /></div>
       {completed.length ? <div className="scroll"><table><thead><tr><th>Sold</th><th>Trade</th><th>Score</th><th>Sell price</th><th>Result</th></tr></thead><tbody>
         {completed.map((t) => <tr key={t.trade_id}><td>{t.trade_date}</td><td><b>{t.ticker}</b></td><td>{t.score}</td><td>{usd(t.price)}</td><td className={cls(t.pnl)}>{sgn(t.pnl)}</td></tr>)}
       </tbody></table></div> : <div className="empty">No completed trades yet.</div>}

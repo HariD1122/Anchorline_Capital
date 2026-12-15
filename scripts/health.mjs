@@ -20,8 +20,8 @@ const sbPub = { apikey: E.SUPABASE_PUBLISHABLE_KEY, Authorization: `Bearer ${E.S
 const REQUIRED = ["ALPACA_API_KEY_ID","ALPACA_API_SECRET_KEY","ALPACA_BASE_URL","ALPACA_DATA_URL","GEMINI_API_KEY_1","GEMINI_API_KEY_2","GEMINI_API_KEY_3","SUPABASE_URL","SUPABASE_PUBLISHABLE_KEY","SUPABASE_SECRET_KEY","GMAIL_CLIENT_ID","GMAIL_CLIENT_SECRET","GMAIL_REFRESH_TOKEN","GMAIL_SENDER","REPORT_TO","REPORT_BCC","KARTHIK_ADDRESS","SEC_USER_AGENT","CRON_SECRET"];
 
 await check(1, "Vercel deployment", async () => {
-  if (!E.APP_URL) throw new Error("APP_URL not set");
-  const r = await fetch(E.APP_URL); if (r.status !== 200) throw new Error(`HTTP ${r.status}`); return E.APP_URL;
+  const url = E.APP_URL || "https://anchorline-capital-psi.vercel.app";
+  const r = await fetch(url); if (r.status !== 200) throw new Error(`HTTP ${r.status}`); return url;
 });
 await check(2, "Environment variables", async () => {
   const miss = REQUIRED.filter((k) => !E[k]?.trim()); if (miss.length) throw new Error("missing: " + miss.join(", "));
@@ -91,11 +91,16 @@ await check(11, "News sources", async () => {
   const down = []; let up = 0;
   for (const x of s.filter((x) => x.active)) {
     if (!x.feed_url) { down.push(`${x.name} (no feed set)`); continue; }
-    try { const r = await fetch(x.feed_url, { headers: { "User-Agent": E.SEC_USER_AGENT || "Anchorline" } }); r.ok ? up++ : down.push(`${x.name} (${r.status})`); } catch { down.push(`${x.name} (unreachable)`); }
+    try { const hdr = x.feed_url.includes("data.alpaca.markets") ? { "APCA-API-KEY-ID": E.ALPACA_API_KEY_ID, "APCA-API-SECRET-KEY": E.ALPACA_API_SECRET_KEY } : { "User-Agent": x.feed_url.includes("sec.gov") ? (E.SEC_USER_AGENT || "Anchorline") : "Mozilla/5.0 (compatible; AnchorlineBot/1.0)" }; const r = await fetch(x.feed_url, { headers: hdr }); r.ok ? up++ : down.push(`${x.name} (${r.status})`); } catch { down.push(`${x.name} (unreachable)`); }
   }
   return `${up} up; down: ${down.join("; ") || "none"}`;
 });
-await check(12, "Scheduler", async () => { throw new Error("pending: pg_cron jobs are created in phase 13"); });
+await check(12, "Scheduler", async () => {
+  const r = await j(`${E.SUPABASE_URL}/rest/v1/rpc/scheduler_status`, { method: "POST", headers: { ...sbSecret, "Content-Type": "application/json" }, body: "{}" });
+  if (r.active_jobs < 7) throw new Error(`only ${r.active_jobs} cron jobs active`); if (!r.config_ok) throw new Error("scheduler URL/secret not stored");
+  if (r.recent_failures > 0) throw new Error(`${r.recent_failures} cron failures in the last day`);
+  return `${r.active_jobs} jobs active, config ok, last run ${r.last_run ?? "none yet"}`;
+});
 
 for (const [n, name, ok, note] of results) console.log(`${ok ? "PASS" : "FAIL"}  ${String(n).padStart(2)}  ${name.padEnd(24)} ${note}`);
 const failed = results.filter((r) => !r[2]).length;

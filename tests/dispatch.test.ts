@@ -13,7 +13,8 @@ const at = (s: string) => new Date(s);
 test("scheduler gate: each job is due at its moment in winter and moves with US daylight saving", () => {
   assert.equal(isDue("pipeline", at("2026-12-16T12:30:00Z"), cal), true);
   assert.equal(isDue("pipeline", at("2026-12-16T11:30:00Z"), cal), false); // the summer-time copy of the cron entry does nothing in winter
-  assert.equal(isDue("pipeline", at("2026-12-16T13:00:00Z"), cal), false);
+  assert.equal(isDue("pipeline", at("2026-12-16T13:00:00Z"), cal), true); // retry window for resuming a long run
+  assert.equal(isDue("pipeline", at("2026-12-16T13:40:00Z"), cal), false);
   assert.equal(isDue("report", at("2026-12-16T13:30:00Z"), cal), true);
   assert.equal(isDue("orders", at("2026-12-16T14:45:00Z"), cal), true);
   assert.equal(isDue("closeout", at("2026-12-16T21:30:00Z"), cal), true);

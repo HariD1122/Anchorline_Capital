@@ -7,13 +7,14 @@ import { runPipeline, type MarketData } from "./jobs/pipeline.ts";
 import { runReport } from "./jobs/report.ts";
 import { runInbox } from "./jobs/inbox.ts";
 import type { Mail } from "./mail.ts";
+import { monthlyDue, runMonthly, type MonthlyIO } from "./jobs/monthly.ts";
 import type { Store } from "./store.ts";
 import { findDay, sessionDate, sessionSchedule, type CalDay } from "./time.ts";
 
-export const JOBS = ["inbox", "pipeline", "report", "orders", "monitor", "exits", "closeout"] as const;
+export const JOBS = ["inbox", "pipeline", "report", "orders", "monitor", "exits", "closeout", "monthly"] as const;
 export type JobName = (typeof JOBS)[number];
 
-export interface Runtime { store: Store; broker: Broker; mail: Mail; market: MarketData; cal: CalDay[]; env?: Record<string, string | undefined>; fetchFn?: typeof fetch; gapMs?: number; sleep?: (ms: number) => Promise<void> }
+export interface Runtime { store: Store; broker: Broker; mail: Mail; market: MarketData; cal: CalDay[]; env?: Record<string, string | undefined>; monthlyIO?: MonthlyIO; fetchFn?: typeof fetch; gapMs?: number; sleep?: (ms: number) => Promise<void> }
 
 const WINDOW_MIN = 25;
 const within = (now: Date, from: Date, minutes: number) => now >= from && now.getTime() <= from.getTime() + minutes * 60000;
@@ -21,11 +22,12 @@ const within = (now: Date, from: Date, minutes: number) => now >= from && now.ge
 /** True when `job` should run at `now`. Closed days are decided inside the job (and logged there). */
 export function isDue(job: JobName, now: Date, cal: CalDay[]): boolean {
   if (job === "inbox") return true;
+  if (job === "monthly") return monthlyDue(now);
   const day = findDay(cal, sessionDate(now));
   if (!day) return true; // not a trading day: let the job run so it logs "market closed" (the report sends no email)
   const s = sessionSchedule(day);
   switch (job) {
-    case "pipeline": return within(now, s.sourcing, WINDOW_MIN);
+    case "pipeline": return within(now, s.sourcing, 55); // re-fired every 10 min until complete; a finished run skips at once
     case "report": return within(now, s.report, WINDOW_MIN);
     case "orders": return within(now, s.orders, WINDOW_MIN);
     case "monitor": return now >= s.firstMonitor && now <= new Date(s.lastMonitor.getTime() + 10 * 60000);
@@ -52,6 +54,7 @@ export async function runJob(job: JobName, rt: Runtime, now: Date, force = false
       }
       case "exits": return runExits(ctx);
       case "closeout": return runCloseOut(ctx);
+      case "monthly": return runMonthly(rt.monthlyIO!, now);
     }
   });
   return { ran: out.ran, error: out.error, result: out.result, skipped: out.ran ? undefined : "another copy is still running" };

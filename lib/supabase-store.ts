@@ -61,9 +61,9 @@ export class SupabaseStore implements Store {
   async clearAlert(kind: string) { await this.db.from("alerts").update({ cleared_at: new Date().toISOString() }).eq("kind", kind).is("cleared_at", null); }
   async newsItems() { return ok(await this.db.from("news_items").select("*"), "newsItems") as NewsRow[]; }
   async updateNews(id: string, patch: Partial<NewsRow>) { ok(await this.db.from("news_items").update(patch).eq("id", id), "updateNews"); }
-  /** Lock via the unique partial index on job_runs (job) where status = 'running'. A stale lock older than 20 minutes is released. */
+  /** Lock via the unique partial index on job_runs (job) where status = 'running'. A stale lock older than 7 minutes (a function is capped at 5) is released. */
   async lock(job: string, session?: string) {
-    await this.db.from("job_runs").update({ status: "failed", error: "stale lock released", ended_at: new Date().toISOString() }).eq("job", job).eq("status", "running").lt("started_at", new Date(Date.now() - 20 * 60e3).toISOString());
+    await this.db.from("job_runs").update({ status: "failed", error: "stale lock released", ended_at: new Date().toISOString() }).eq("job", job).eq("status", "running").lt("started_at", new Date(Date.now() - 7 * 60e3).toISOString());
     const r = await this.db.from("job_runs").insert({ job, session_date: session ?? null, status: "running" }).select("id").single();
     if (r.error) return null; // another copy is running (unique index violation)
     const id = r.data.id as string;

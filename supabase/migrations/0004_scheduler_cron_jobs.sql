@@ -31,3 +31,8 @@ select cron.schedule('anchorline_monitor',  '*/15 13-21 * * 1-5', $$select publi
 select cron.schedule('anchorline_exits',    '0 19,20 * * 1-5',  $$select public.fire_job('exits')$$);
 select cron.schedule('anchorline_exits_early', '30 16,17 * * 1-5', $$select public.fire_job('exits')$$);
 select cron.schedule('anchorline_closeout', '30 17,18,20,21 * * 1-5', $$select public.fire_job('closeout')$$);
+-- Later changes: pipeline is re-fired every 10 minutes through its window so a long run resumes; monthly job added.
+select cron.unschedule('anchorline_pipeline');
+select cron.schedule('anchorline_pipeline', '*/10 11-13 * * 1-5', $$select public.fire_job('pipeline')$$);
+select cron.schedule('anchorline_monthly', '30 22,23 4 * *', $$select public.fire_job('monthly')$$);
+select cron.schedule('anchorline_monthly_b', '0,30 0-3 5 * *', $$select public.fire_job('monthly')$$);
