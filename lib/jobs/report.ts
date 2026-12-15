@@ -83,7 +83,7 @@ export function verifyReport(f: Facts, body: string, w: { intro: string; why: Ma
   const problems: string[] = [];
   if (hasDigit(w.intro)) problems.push("intro contains digits");
   const expected = new Set<string>([...f.planned.flatMap((p) => numbersIn(`${p.total}`)), ...f.sold.flatMap((s) => numbersIn(`${usd(s.sellPrice)} ${s.sellDate} ${signed(s.pnl)}`)),
-    ...f.open.flatMap((o) => numbersIn(`${o.day} ${PILOT.maxHoldTradingDays}`)), ...numbersIn(`${usd(f.value)} ${usd(f.cash)} ${f.completed} ${PILOT.targetCompletedTrades}`), ...f.planned.flatMap((p) => numbersIn(p.reason))]);
+    ...f.open.flatMap((o) => numbersIn(`${o.day} ${PILOT.maxHoldTradingDays}`)), ...numbersIn(`${usd(f.value)} ${usd(f.cash)} ${f.completed} ${PILOT.targetCompletedTrades}`), ...f.planned.flatMap((p) => numbersIn(p.reason)), ...numbersIn(f.quietReason ?? "")]); // the quiet-day reason carries the candidate count from the database
   const bodyNums = body.split("\n").filter((l) => !l.startsWith("  Source:") && !l.includes("Source:")).flatMap(numbersIn);
   for (const n of bodyNums) if (!expected.has(n)) problems.push(`number ${n} is not from the database`);
   for (const p of f.planned) { if (!p.source) problems.push(`${p.ticker} has no source`); if (!p.link || !/^https?:\/\//.test(p.link)) problems.push(`${p.ticker} has no news link`); }

@@ -130,10 +130,10 @@ function stageOf(d: Data) {
 
 function AiStrip({ d, compact }: { d: Data; compact?: boolean }) {
   const r = d.run; const stage = stageOf(d);
-  const scored = d.news.length; const gradeA = d.news.filter((n) => n.grade === "A").length;
+  const cards = d.news.filter((n) => n.grade === "A").length;
   const steps = ["Fetch news", "AI reads & labels", "Score 8 checks", "Rule engine", "Daily email"];
   const title = stage === 1 ? "Gemini is reading today's news" : stage === 2 ? "Scoring what the AI found" : stage === 5 ? `Gemini read ${r.itemsRead} news items in the latest run` : stage === -1 ? "The latest run stopped; it resumes on the next 10-minute retry" : "No run yet today";
-  const detail = stage === 1 ? `${r.extracted} of ${r.itemsRead} items labelled` : stage === 5 ? `${scored} companies scored · ${gradeA} reached Grade A${r.startedAt ? ` · ${istDay(r.startedAt)}, ${istTime(r.startedAt)} IST` : ""}` : "Runs at 6:00 pm IST each trading day: AI labels every headline, code scores it, the rule engine decides";
+  const detail = stage === 1 ? `${r.extracted} of ${r.itemsRead} items labelled` : stage === 5 ? `${cards ? `${cards} Grade A trade${cards > 1 ? "s" : ""}` : "no Grade A signal, so no trade"}${r.startedAt ? ` · ${istDay(r.startedAt)}, ${istTime(r.startedAt)} IST` : ""}` : "Runs at 6:00 pm IST each trading day: AI labels every headline, code scores it, the rule engine decides";
   return (
     <div className="ai" role="status" aria-live="polite">
       <div className="spark"><Spark /></div>
@@ -150,7 +150,7 @@ function AiStrip({ d, compact }: { d: Data; compact?: boolean }) {
 function mailTitle(e: Row) {
   if (e.kind === "reply") return `Reply: ${String(e.subject).replace(/^re:\s*/i, "")}`;
   const body = String(e.body ?? ""); const sec = (h: string) => (body.split(h)[1] ?? "").split(/\n\n[A-Z ]+\n/)[0];
-  const planned = (sec("PLANNED BUYS").match(/^- [A-Z]/gm) ?? []).length; const sold = (sec("SOLD SINCE THE LAST REPORT").match(/^- [A-Z]{1,5}:/gm) ?? []).length;
+  const planned = (sec("PLANNED BUYS").match(/^- [A-Z.]{1,6}(?: \(|:)/gm) ?? []).length; const sold = (sec("SOLD SINCE THE LAST REPORT").match(/^- [A-Z.]{1,6}: sold/gm) ?? []).length;
   return `Daily report · ${planned ? `${planned} buy${planned > 1 ? "s" : ""} planned` : "no trades"}${sold ? `, ${sold} sold` : ""}`;
 }
 
@@ -261,8 +261,7 @@ function Anand({ d }: { d: Data }) {
 function News({ d, demo, reload }: { d: Data; demo: boolean; reload: () => void }) {
   const [modal, setModal] = useState<null | { mode: "add" | "edit" | "delete"; s?: Row }>(null);
   const [keyMsg, setKeyMsg] = useState("");
-  const trades = d.news.filter((n) => TRADE_DECISIONS.has(n.decision) || n.grade === "A");
-  const others = d.news.filter((n) => !trades.includes(n));
+  const trades = d.news.filter((n) => TRADE_DECISIONS.has(n.decision));
   const bought = d.news.filter((n) => ["ordered", "bought"].includes(n.decision)).length;
   const runAt = d.run.startedAt;
   const setKey = async (k: string) => {
@@ -293,10 +292,6 @@ function News({ d, demo, reload }: { d: Data; demo: boolean; reload: () => void 
           <div className="links">{links(n).map((l) => <a key={l.u + l.t} href={l.u} target="_blank" rel="noopener noreferrer">{l.t}</a>)}<span className="ai-tag"><Spark />Summary by Gemini</span></div>
         </div>))}</div>
         : <div className="card empty">{runAt ? "No trade candidates in the latest run: nothing reached Grade A." : "Trade cards appear after the first run, about 6:10 pm IST on 16 Dec."}</div>}
-      {others.length > 0 && <details className="card mt em"><summary><span className="tri">▸</span>Also scored by AI, not traded · {others.length}</summary>
-        <div className="tw mt"><table><thead><tr><th>Ticker</th><th>Score</th><th>Decision</th><th>What happened</th></tr></thead><tbody>
-          {others.map((n) => <tr key={n.ticker}><td><span className="tk">{n.ticker}</span><span className="co">{n.company}</span></td><td><span className={`grade ${String(n.grade).toLowerCase() === "a" ? "" : String(n.grade).toLowerCase()}`}>{n.total} · {n.grade}</span></td><td className="mut">{DECISION_LABEL[n.decision] ?? n.decision}</td><td style={{ minWidth: 280 }}>{n.summary}</td></tr>)}
-        </tbody></table></div></details>}
       <div className="card mt">
         <div className="head" style={{ marginBottom: 8, alignItems: "center" }}><h2 style={{ margin: 0 }}>Sources and trust</h2>
           <button className="btn primary" onClick={() => setModal({ mode: "add" })} disabled={demo} title={demo ? "Editing is off in the sample preview" : ""}>+ Add source</button></div>
