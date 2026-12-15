@@ -36,7 +36,10 @@ export default function Dashboard() {
   const setDemoMode = (on: boolean) => { setDemo(on); const u = new URL(location.href); if (on) u.searchParams.set("demo", "1"); else u.searchParams.delete("demo"); history.replaceState(null, "", u); };
 
   const load = useCallback(async () => {
-    try { const r = await fetch("/api/data", { cache: "no-store" }); const j = await r.json(); if (!r.ok) throw new Error(j.error); setLive(j); setErr(""); }
+    try { const r = await fetch("/api/data", { cache: "no-store" }); const j = await r.json(); if (!r.ok) throw new Error(j.error);
+      // Charts start at the pilot's opening value, so a row dated before the pilot is never drawn ahead of it.
+      const inPilot = (h: { session_date: string }) => String(h.session_date) >= PILOT_START;
+      setLive({ ...j, history: j.history.filter(inPilot), family: j.family.filter(inPilot) }); setErr(""); }
     catch (e) { setErr(e instanceof Error ? e.message : "could not load"); }
   }, []);
   // eslint-disable-next-line react-hooks/set-state-in-effect -- client-only reads after mount (storage, URL, timers)
