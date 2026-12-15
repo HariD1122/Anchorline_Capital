@@ -61,7 +61,7 @@ export async function runJob(job: JobName, rt: Runtime, now: Date, force = false
       }
       case "exits": return runExits(ctx);
       case "closeout": return runCloseOut(ctx);
-      case "monthly": return runMonthly(rt.monthlyIO!, now);
+      case "monthly": if (!rt.monthlyIO) throw new Error("monthly storage is not configured"); return runMonthly(rt.monthlyIO, now);
     }
   });
   return { ran: out.ran, error: out.error, result: out.result, skipped: out.ran ? undefined : "another copy is still running" };

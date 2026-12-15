@@ -30,7 +30,7 @@ export function nyToUtc(date: string, hhmm: string): Date {
   const [y, m, d] = date.split("-").map(Number);
   const [hh, mm] = hhmm.split(":").map(Number);
   const guess = new Date(Date.UTC(y, m - 1, d, hh, mm));
-  let off = nyOffsetMinutes(guess);
+  const off = nyOffsetMinutes(guess);
   let utc = new Date(guess.getTime() - off * 60000);
   const off2 = nyOffsetMinutes(utc);
   if (off2 !== off) utc = new Date(guess.getTime() - off2 * 60000);

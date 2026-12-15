@@ -45,3 +45,8 @@ test("monthly: a rerun after a clear never overwrites the saved PDF with an empt
   await runMonthly({ ...w.io, closedTrades: async () => [] }, new Date("2027-01-05T00:30:00Z"));
   assert.equal(w.files.get("2026-12.pdf"), first);
 });
+
+test("production runtime wires the monthly storage (the 5 Jan job has somewhere to save the PDF)", async () => {
+  const src = (await import("node:fs")).readFileSync(new URL("../lib/runtime.ts", import.meta.url), "utf8");
+  assert.match(src, /monthlyIO:\s*supabaseMonthlyIO\(\)/);
+});
