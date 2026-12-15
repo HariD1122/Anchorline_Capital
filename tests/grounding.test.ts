@@ -5,7 +5,7 @@ import { MemoryStore } from "../lib/store.ts";
 import { FakeMail } from "../lib/mail.ts";
 import { runReport } from "../lib/jobs/report.ts";
 import { runInbox } from "../lib/jobs/inbox.ts";
-import { extractBatch } from "../lib/extract.ts";
+import { extractBatch, cleanTicker } from "../lib/extract.ts";
 import type { CalDay } from "../lib/time.ts";
 
 const gem = (obj: unknown) => new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(obj) }] } }], usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 5 } }), { status: 200 });
@@ -19,6 +19,26 @@ test("grounding: names and numbers from the source pass; invented ones are caugh
   assert.deepEqual(unsupported("Tesla won approval, and Pfizer joined the deal.", ARTICLE), ["Pfizer"]);
   assert.deepEqual(unsupported("Tesla shares rose 12% after the EU vote.", ARTICLE), ["12"]);
   assert.deepEqual(unsupported("Analysts at GSAM expect more.", ARTICLE), ["GSAM"]);
+});
+
+test("grounding: standard expansions of abbreviations in the source pass; new names, places and dates are still caught", () => {
+  const cases: [string, string][] = [
+    ["Ford filed a Form 8-K with the SEC.", "8-K - FORD MOTOR CO (0000037996) (Filer)"],
+    ["GameStop extended the Chief Executive Officer's award deadline.", "Gamestop extends CEO performance award approval deadline"],
+    ["The firm named Jared Kramer Senior Vice President.", "Robots & Pencils Appoints AWS Veteran Jared Kramer as SVP of Frontier Delivery"],
+    ["U.S. lawmakers are investigating ConocoPhillips.", "ConocoPhillips and Other Major Oil Companies Under Investigation by US Lawmakers"],
+    ["Altman and Brockman are lobbying in Washington.", "OpenAI's Altman, Brockman try to shape DC's AI regulation push"],
+    ["Infrasense mapped streets in Malden, Massachusetts.", "Infrasense Completes Mapping of Malden, MA Streets"],
+  ];
+  for (const [text, src] of cases) assert.deepEqual(unsupported(text, src), [], text);
+  assert.deepEqual(unsupported("GIGABYTE will show it in January.", "GIGABYTE presenta AGENTIC IN ACTION en CES 2027"), ["January"]);
+  assert.deepEqual(unsupported("Exxon Mobil warned senators.", "Exxon told senators a windfall tax would raise fuel costs"), ["Mobil"]);
+  assert.deepEqual(unsupported("Leaders confronted the Russian president.", "Western leaders confront Putin over Ukraine war"), ["Russian"]);
+  assert.deepEqual(unsupported("Pfizer filed a Form 8-K.", "8-K - FORD MOTOR CO (Filer)"), ["Pfizer"]);
+  assert.deepEqual(unsupported("Reaching this milestone, Palvella dosed its first patient.", "Palvella Therapeutics Doses First Patient in Phase 3 Trial"), []);
+  assert.deepEqual(unsupported("Kyndryl launched an AI-driven service.", "Kyndryl Launches AI-Powered Cybersecurity Service"), []);
+  assert.deepEqual(unsupported("Kyndryl launched a Microsoft-backed service.", "Kyndryl Launches AI-Powered Cybersecurity Service"), ["Microsoft"]);
+  assert.deepEqual(unsupported("The Senate may vote on it.", "A new Social Security proposal would raise taxes"), ["Senate"]);
 });
 
 test("extraction: a summary with an invented claim is replaced by the verified proof sentence; an unsupported earnings beat scores nothing", async () => {
@@ -67,4 +87,9 @@ test("inbox: a drafted reply with an unsourced claim is replaced by the record l
   const t = mail.sent[0].text;
   assert.ok(!t.includes("Elon Musk"), t);
   assert.ok(t.includes("Reason: EU approved its driver-assist system") && t.includes("Source: CNBC"));
+});
+
+test("extraction: a placeholder ticker such as NULL or N/A is no ticker", () => {
+  for (const t of ["NULL", "null", "None", "N/A", "unknown", "", null]) assert.equal(cleanTicker(t), null, String(t));
+  assert.equal(cleanTicker("tsla"), "TSLA"); assert.equal(cleanTicker("BRK.B"), "BRK.B");
 });

@@ -21,6 +21,12 @@ export const ExtractionBatch = z.object({ items: z.array(ExtractionItem) });
 export type Extraction = z.infer<typeof ExtractionItem>;
 import { BEAT_WORDS, unsupported } from "./grounding.ts";
 
+/** Gemini sometimes writes a placeholder ("NULL", "N/A") instead of leaving the ticker empty: that is no ticker. */
+export const cleanTicker = (t: string | null | undefined) => {
+  const v = (t ?? "").toUpperCase().replace(/[^A-Z.]/g, "");
+  return !v || /^(NULL|NONE|NA|N\.A|UNKNOWN|UNSURE|TBD|NIL|NOTICKER)$/.test(v) ? null : v;
+};
+
 const norm = (s: string) => s.toLowerCase().replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/\s+/g, " ").trim();
 
 /** The exact sentence must really appear in the article text (title plus excerpt); otherwise the item scores 0. */
@@ -51,7 +57,7 @@ export async function extractBatch(store: Store, items: (NewsRow & { id: string 
     // An earnings beat counts only if the article itself says so.
     const saysBeat = BEAT_WORDS.test(article);
     const earnings = e.earnings ? { eps_beat: !!e.earnings.eps_beat && saysBeat, revenue_beat: !!e.earnings.revenue_beat && saysBeat } : e.earnings;
-    out.set(hit.n.id, { ...e, summary, earnings, ticker: e.ticker ? e.ticker.toUpperCase().replace(/[^A-Z.]/g, "") || null : null, verified });
+    out.set(hit.n.id, { ...e, summary, earnings, ticker: cleanTicker(e.ticker), verified });
   }
   return out;
 }
