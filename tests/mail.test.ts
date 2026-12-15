@@ -55,7 +55,7 @@ test("report: numbers written by the model are rejected and plain database wordi
 test("report: a quiet day says nothing was traded and why", async () => {
   const { store, mail, fetchFn } = seeded(); store.signalsList.length = 0;
   await runReport({ store, mail, now: REPORT_AT, cal, env: ENV, fetchFn, gem: GEM });
-  assert.ok(/No trades planned today: no Grade A signal/.test(mail.sent[0].text));
+  assert.ok(/No trades planned today: no news today passed the checks/.test(mail.sent[0].text), mail.sent[0].text);
 });
 
 test("report: a quiet day with scored candidates is still sent, and the candidate count passes verification", async () => {
@@ -63,7 +63,7 @@ test("report: a quiet day with scored candidates is still sent, and the candidat
   store.signalsList.length = 0;
   for (let i = 0; i < 31; i++) store.signalsList.push({ id: "q" + i, session_date: "2026-12-17", ticker: "Q" + i, company: null, news_item_id: "n1", c1: 0, c2: 15, c3: 0, c4: 0, c5: 0, c6: 0, c7: 10, c8: 7, total: 0, grade: "C", decision: "no_trade", reason: "no verified event", source_name: "PR Newswire" });
   const r = await runReport({ store, mail, now: REPORT_AT, cal, env: ENV, fetchFn, gem: GEM });
-  assert.equal(r.sent, true, JSON.stringify(r)); assert.ok(mail.sent[0].text.includes("31 candidates were scored"));
+  assert.equal(r.sent, true, JSON.stringify(r)); assert.ok(mail.sent[0].text.includes("No trades planned today: 31 candidates were scored, but none reached Grade A"));
   assert.ok(!store.auditLog.some((a) => a.action.startsWith("NOT SENT")));
 });
 

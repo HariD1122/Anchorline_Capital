@@ -39,8 +39,8 @@ export async function buildFacts(store: Store, session: string, cal: CalDay[]): 
   if (!planned.length) {
     const graded = signals.filter((s) => s.decision !== "planned");
     quietReason = stopped?.session === session ? "the AI service that reads the news was unavailable, so no news could be assessed"
-      : graded.length ? `no Grade A signal: ${graded.length} candidate${graded.length > 1 ? "s were" : " was"} scored but none reached the Grade A bar, or the rules rejected them`
-      : "no Grade A signal: no news today passed the checks for a specific, fresh, verified event";
+      : graded.length ? `${graded.length} candidate${graded.length > 1 ? "s were" : " was"} scored, but none reached Grade A or the rules rejected them`
+      : "no news today passed the checks for a specific, fresh, verified event";
   }
   return { session, planned, sold, open, value: pf?.portfolio_value ?? PILOT.startingCash, cash: pf?.cash ?? PILOT.startingCash, completed: trades.filter((t) => t.status === "closed").length, quietReason, sourceNotes: [] };
 }
@@ -51,7 +51,7 @@ async function wording(store: Store, f: Facts, ctx: ReportCtx) {
   const fallback = { intro: f.planned.length ? "Here is today's plan and where earlier trades stand." : "Nothing is being traded today.", why: new Map(f.planned.map((p) => [p.ticker, p.reason])) };
   try {
     const prompt = `Write the wording for a short daily email to an investment head. Return {"intro": string (one or two plain sentences), "why": [{"ticker": string, "sentence": string (one plain sentence rewording the reason)}]}. ` +
-      `Do NOT write any digits or numbers anywhere; they are added separately.\n` + wrapData("facts", JSON.stringify({ planned: f.planned.map((p) => ({ ticker: p.ticker, company: p.company, reason: p.reason })), quiet: f.quietReason }));
+      `Do NOT write any digits or numbers anywhere; they are added separately. No greeting or sign-off and no time-of-day words (the email is read in the evening in India); start with the substance.\n` + wrapData("facts", JSON.stringify({ planned: f.planned.map((p) => ({ ticker: p.ticker, company: p.company, reason: p.reason })), quiet: f.quietReason }));
     const w = await callGemini(store, Wording, { purpose: "report", system: SYSTEM_GUARD, prompt, fetchFn: ctx.fetchFn, env: ctx.env, ...ctx.gem });
     if (hasDigit(w.intro) || w.why.some((x) => hasDigit(x.sentence))) throw new Error("model wrote numbers");
     return { intro: w.intro, why: new Map(w.why.map((x) => [x.ticker.toUpperCase(), x.sentence])) };
@@ -68,7 +68,7 @@ export function renderBody(f: Facts, w: { intro: string; why: Map<string, string
   L.push("PLANNED BUYS");
   if (f.planned.length) for (const p of f.planned) {
     L.push(num(`- ${p.ticker}${p.company ? ` (${p.company})` : ""}: score ${p.total}, Grade ${p.grade}. ${w.why.get(p.ticker) ?? p.reason}`), `  Source: ${p.source}${p.link ? ` - ${p.link}` : ""}`);
-  } else L.push(`- No trades planned today: ${f.quietReason ?? "no Grade A signal"}.`);
+  } else L.push(`- No trades planned today: ${f.quietReason ?? "no candidate reached Grade A"}.`);
   L.push("", "SOLD SINCE THE LAST REPORT");
   if (f.sold.length) for (const s of f.sold) L.push(num(`- ${s.ticker}: sold at ${usd(s.sellPrice)} on ${s.sellDate}, result ${signed(s.pnl)}`)); else L.push("- Nothing sold.");
   L.push("", "OPEN POSITIONS");
