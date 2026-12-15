@@ -50,7 +50,7 @@ export class SupabaseStore implements Store {
     if (!open.data?.length) await this.db.from("alerts").insert({ kind, message });
   }
   async getSetting<T>(key: string) { const r = await this.db.from("settings").select("value").eq("key", key).maybeSingle(); return (r.data?.value as T) ?? null; }
-  async setSetting(key: string, value: unknown) { ok(await this.db.from("settings").upsert({ key, value, updated_at: new Date().toISOString() }), "setSetting"); }
+  async setSetting(key: string, value: unknown) { if (value === null || value === undefined) { ok(await this.db.from("settings").delete().eq("key", key), "clearSetting"); return; } ok(await this.db.from("settings").upsert({ key, value, updated_at: new Date().toISOString() }), "setSetting"); }
   async logLlm(row: { key_label: string; model: string; purpose: string; input_tokens: number; output_tokens: number; estimated_cost: number }) { await this.db.from("llm_usage").insert(row); }
   async purgeNews() { const r = ok(await this.db.from("news_items").delete().not("id", "is", null).select("id"), "purgeNews") as unknown[]; return r.length; }
   async insertNews(items: NewsRow[]) { if (!items.length) return []; return ok(await this.db.from("news_items").upsert(items, { onConflict: "url", ignoreDuplicates: true }).select(), "insertNews") as NewsRow[]; }
