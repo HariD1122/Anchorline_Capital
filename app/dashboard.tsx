@@ -26,6 +26,10 @@ export default function Dashboard() {
     const h = location.hash.slice(1); if (TABS.some(([k]) => k === h)) setTab(h as Tab);
     if (new URLSearchParams(location.search).get("demo") === "1") setDemo(true);
   }, []);
+  useEffect(() => {
+    const onHash = () => { const h = location.hash.slice(1); if (TABS.some(([k]) => k === h)) setTab(h as Tab); }; // address bar, back and forward
+    addEventListener("hashchange", onHash); return () => removeEventListener("hashchange", onHash);
+  }, []);
   useEffect(() => { document.documentElement.dataset.theme = theme; }, [theme]);
   const flipTheme = () => { const n = theme === "dark" ? "light" : "dark"; setTheme(n); try { localStorage.setItem("theme", n); } catch { /* ignore */ } };
   const go = (t: Tab) => { setTab(t); history.replaceState(null, "", `${location.pathname}${location.search}#${t}`); };
