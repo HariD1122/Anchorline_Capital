@@ -181,6 +181,7 @@ insert into public.sources (name, kind) values
   ('Alpaca News (Benzinga)','Trading platform'),
   ('PR Newswire','Press releases'),
   ('CNBC','News'),
+  ('Google News','News aggregator'),
   ('MarketWatch','Journal and news'),
   ('Yahoo Finance','Trading platform'),
   ('Federal Reserve','Economic news');
