@@ -291,7 +291,7 @@ function News({ d, demo, reload }: { d: Data; demo: boolean; reload: () => void 
           <p>{n.summary}</p>
           <div className="links">{links(n).map((l) => <a key={l.u + l.t} href={l.u} target="_blank" rel="noopener noreferrer">{l.t}</a>)}<span className="ai-tag"><Spark />Summary by Gemini</span></div>
         </div>))}</div>
-        : <div className="card empty">{runAt ? "No trade candidates in the latest run: nothing reached Grade A." : "Trade cards appear after the first run, about 6:10 pm IST on 16 Dec."}</div>}
+        : <div className="card empty">{d.run.status === "running" ? "The news run is in progress; trade cards appear here when scoring finishes." : runAt ? "No trade candidates in the latest run: nothing reached Grade A." : "Trade cards appear after the first run, about 6:10 pm IST on 16 Dec."}</div>}
       <div className="card mt">
         <div className="head" style={{ marginBottom: 8, alignItems: "center" }}><h2 style={{ margin: 0 }}>Sources and trust</h2>
           <button className="btn primary" onClick={() => setModal({ mode: "add" })} disabled={demo} title={demo ? "Editing is off in the sample preview" : ""}>+ Add source</button></div>

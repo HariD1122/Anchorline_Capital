@@ -119,6 +119,14 @@ test("inbox: 'Why did you buy VYRA?' gets an in-thread reply with the reason, sc
   assert.ok(w.mail.processed.has("m1")); assert.equal(w.store.inbox[0].classification, "question");
 });
 
+test("inbox: when Gemini's answer leaves out the outcome, the record line still gives reason, score, source and outcome", async () => {
+  const w = inboxWorld(() => ({ classification: "question", reply: "VYRA was bought on its guidance raise." }));
+  w.mail.inbox.push(msg({ body: "Why did you buy VYRA?" })); await w.run();
+  const t = w.mail.sent[0].text;
+  assert.ok(t.startsWith("VYRA was bought on its guidance raise."));
+  assert.ok(t.includes("Reason: Raised full-year guidance") && t.includes("Score 79") && t.includes("Source: PR Newswire") && t.includes("Outcome: closed on 2026-12-18"), t);
+});
+
 test("inbox: a model draft containing a number that is not in the facts is replaced by a database-only reply", async () => {
   const w = inboxWorld(() => ({ classification: "question", reply: "VYRA made 900 dollars." }));
   w.mail.inbox.push(msg({ body: "Tell me about VYRA" })); await w.run();

@@ -60,7 +60,10 @@ export async function runInbox(ctx: InboxCtx) {
     let reply: string | null = null;
     if (result.classification === "question") {
       const allowed = new Set(nums(JSON.stringify(facts)));
-      reply = result.reply.trim() && nums(result.reply).every((n) => allowed.has(n)) ? result.reply.trim() : factReply(m.body, trades);
+      const drafted = result.reply.trim() && nums(result.reply).every((n) => allowed.has(n)) ? result.reply.trim() : null;
+      // The code-written record line always follows, so each answer carries the reason, score, source and outcome.
+      const named = trades.filter((t) => new RegExp(`\\b${t.ticker}\\b`, "i").test(`${m.subject} ${m.body}`));
+      reply = drafted ? (named.length ? `${drafted}\n\nFrom the records:\n${named.map(tradeFacts).map(factLine).join("\n")}` : drafted) : factReply(m.body, trades);
     } else if (result.classification === "instruction") reply = INSTRUCTION_REPLY; // reply only; never executed (owner's decision)
     else if (result.classification === "unclear") reply = CLARIFY_REPLY;
     // "other": no reply
