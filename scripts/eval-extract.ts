@@ -49,4 +49,7 @@ C.forEach((c, i) => {
 });
 const n = C.length, pt = (100 * tk) / n, pe = (100 * ev) / n;
 console.log(`ticker ${tk}/${n} (${pt.toFixed(1)}%)  event type ${ev}/${n} (${pe.toFixed(1)}%)  ->  ${pt >= 90 && pe >= 85 ? "PASS" : "FAIL"} (bar: 90% / 85%)`);
+const withSummary = [...out.values()].filter((e) => e.summary);
+const kept = withSummary.filter((e) => e.summary !== e.proof_sentence).length;
+console.log(`grounding: ${kept}/${withSummary.length} Gemini summaries kept as sourced; ${withSummary.length - kept} replaced by the article's own proof sentence`);
 console.log(`tokens logged to llm_usage: ${store.llm.length} call(s)`);

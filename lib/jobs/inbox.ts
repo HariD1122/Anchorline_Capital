@@ -1,5 +1,6 @@
 // Inbox monitor (every 5 minutes). Reads mail from KARTHIK_ADDRESS only, and only to answer questions.
 // No email changes a trade, a rule or a setting: nothing in this file can place an order or edit config.
+import { unsupported } from "../grounding.ts";
 import { z } from "zod";
 import { callGemini, wrapData, SYSTEM_GUARD, type GeminiOpts } from "../gemini.ts";
 import { InvalidGrant, type InMessage, type Mail } from "../mail.ts";
@@ -53,14 +54,17 @@ export async function runInbox(ctx: InboxCtx) {
       const prompt = `Classify the email and, if it is a question about trades, draft a short plain reply using ONLY the facts provided. ` +
         `Return {"classification": "question"|"unclear"|"instruction"|"other", "reply": string}. ` +
         `"question" = asks about a trade, its reason, score, source or outcome. "instruction" = asks to buy, sell, or change a rule or setting. "unclear" = cannot tell what is wanted. "other" = anything else (reply may be empty). ` +
-        `Never claim that any action was taken. Do not invent numbers.\n` + wrapData("email", `Subject: ${m.subject}\n\n${m.body.slice(0, 4000)}`) + "\n" + wrapData("facts", JSON.stringify(facts));
+        `Never claim that any action was taken. Use ONLY the facts provided; add no fact, name, cause or number that is not in them, and if the facts do not answer the question, say so.\n` + wrapData("email", `Subject: ${m.subject}\n\n${m.body.slice(0, 4000)}`) + "\n" + wrapData("facts", JSON.stringify(facts));
       result = await callGemini(store, Classified, { purpose: "inbox", system: SYSTEM_GUARD, prompt, fetchFn: ctx.fetchFn, env: ctx.env, ...ctx.gem });
     } catch (e) { await store.audit("inbox", "classification failed; will retry next run", { id, error: String(e).slice(0, 160) }); continue; }
 
     let reply: string | null = null;
     if (result.classification === "question") {
       const allowed = new Set(nums(JSON.stringify(facts)));
-      const drafted = result.reply.trim() && nums(result.reply).every((n) => allowed.has(n)) ? result.reply.trim() : null;
+      // Gemini's draft is used only if every number and name in it comes from the trade records or the email itself.
+      const draftBad = result.reply.trim() ? unsupported(result.reply, `${JSON.stringify(facts)} ${m.subject} ${m.body}`) : [];
+      if (draftBad.length) await store.audit("inbox", "unsourced draft dropped; record line used", { id, unsupported: draftBad });
+      const drafted = result.reply.trim() && !draftBad.length && nums(result.reply).every((n) => allowed.has(n)) ? result.reply.trim() : null;
       // The code-written record line always follows, so each answer carries the reason, score, source and outcome.
       const named = trades.filter((t) => new RegExp(`\\b${t.ticker}\\b`, "i").test(`${m.subject} ${m.body}`));
       reply = drafted ? (named.length ? `${drafted}\n\nFrom the records:\n${named.map(tradeFacts).map(factLine).join("\n")}` : drafted) : factReply(m.body, trades);

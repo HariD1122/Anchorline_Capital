@@ -1,5 +1,6 @@
 // Daily report (7:00 pm IST, every trading day). Numbers come from the database; Gemini writes only wording
 // (and is rejected if it writes any number). Code verifies the finished email before it is sent.
+import { unsupported } from "../grounding.ts";
 import { z } from "zod";
 import { PILOT } from "../../config/pilot.ts";
 import { callGemini, wrapData, SYSTEM_GUARD, type GeminiOpts } from "../gemini.ts";
@@ -51,10 +52,20 @@ async function wording(store: Store, f: Facts, ctx: ReportCtx) {
   const fallback = { intro: f.planned.length ? "Here is today's plan and where earlier trades stand." : "Nothing is being traded today.", why: new Map(f.planned.map((p) => [p.ticker, p.reason])) };
   try {
     const prompt = `Write the wording for a short daily email to an investment head. Return {"intro": string (one or two plain sentences), "why": [{"ticker": string, "sentence": string (one plain sentence rewording the reason)}]}. ` +
-      `Do NOT write any digits or numbers anywhere; they are added separately. No greeting or sign-off and no time-of-day words (the email is read in the evening in India); start with the substance.\n` + wrapData("facts", JSON.stringify({ planned: f.planned.map((p) => ({ ticker: p.ticker, company: p.company, reason: p.reason })), quiet: f.quietReason }));
+      `Use ONLY the facts given: add no fact, name, cause, claim or opinion that is not in them, and do not guess. Do NOT write any digits or numbers anywhere; they are added separately. No greeting or sign-off and no time-of-day words (the email is read in the evening in India); start with the substance.\n` + wrapData("facts", JSON.stringify({ planned: f.planned.map((p) => ({ ticker: p.ticker, company: p.company, reason: p.reason })), quiet: f.quietReason }));
     const w = await callGemini(store, Wording, { purpose: "report", system: SYSTEM_GUARD, prompt, fetchFn: ctx.fetchFn, env: ctx.env, ...ctx.gem });
     if (hasDigit(w.intro) || w.why.some((x) => hasDigit(x.sentence))) throw new Error("model wrote numbers");
-    return { intro: w.intro, why: new Map(w.why.map((x) => [x.ticker.toUpperCase(), x.sentence])) };
+    // Grounding: every name in Gemini's wording must come from the sourced facts; anything else uses the sourced reason.
+    const allFacts = JSON.stringify({ planned: f.planned.map((p) => [p.ticker, p.company, p.reason, p.source]), quiet: f.quietReason });
+    const introBad = unsupported(w.intro, allFacts);
+    const why = new Map(f.planned.map((p) => [p.ticker, p.reason]));
+    for (const x of w.why) {
+      const p = f.planned.find((q) => q.ticker === x.ticker.toUpperCase()); if (!p) continue;
+      const bad = unsupported(x.sentence, `${p.ticker} ${p.company ?? ""} ${p.reason} ${p.source ?? ""}`);
+      if (bad.length) await store.audit("report", "unsourced wording dropped; sourced reason used", { ticker: p.ticker, unsupported: bad }); else why.set(p.ticker, x.sentence);
+    }
+    if (introBad.length) await store.audit("report", "unsourced intro dropped", { unsupported: introBad });
+    return { intro: introBad.length ? fallback.intro : w.intro, why };
   } catch (e) {
     await store.audit("report", "wording fallback used", { error: String(e).slice(0, 160) });
     return fallback;

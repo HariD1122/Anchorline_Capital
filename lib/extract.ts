@@ -19,6 +19,7 @@ export const ExtractionItem = z.object({
 });
 export const ExtractionBatch = z.object({ items: z.array(ExtractionItem) });
 export type Extraction = z.infer<typeof ExtractionItem>;
+import { BEAT_WORDS, unsupported } from "./grounding.ts";
 
 const norm = (s: string) => s.toLowerCase().replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/\s+/g, " ").trim();
 
@@ -41,7 +42,16 @@ export async function extractBatch(store: Store, items: (NewsRow & { id: string 
   const out = new Map<string, Extraction & { verified: boolean }>();
   for (const e of res.items) {
     const hit = numbered.find((x) => x.idx === e.id); if (!hit) continue;
-    out.set(hit.n.id, { ...e, ticker: e.ticker ? e.ticker.toUpperCase().replace(/[^A-Z.]/g, "") || null : null, verified: proofVerified(e.proof_sentence, hit.n) });
+    const article = `${hit.n.source_name}. ${hit.n.title}. ${hit.n.excerpt ?? ""}`;
+    const verified = proofVerified(e.proof_sentence, hit.n);
+    // The summary may only use names and numbers from the article; otherwise the verified proof sentence is shown instead.
+    const notInSource = e.summary ? unsupported(e.summary, article) : [];
+    if (notInSource.length) await store.audit("pipeline", "unsourced summary replaced by proof sentence", { title: hit.n.title.slice(0, 120), unsupported: notInSource });
+    const summary = e.summary && !notInSource.length ? e.summary : verified ? e.proof_sentence : "";
+    // An earnings beat counts only if the article itself says so.
+    const saysBeat = BEAT_WORDS.test(article);
+    const earnings = e.earnings ? { eps_beat: !!e.earnings.eps_beat && saysBeat, revenue_beat: !!e.earnings.revenue_beat && saysBeat } : e.earnings;
+    out.set(hit.n.id, { ...e, summary, earnings, ticker: e.ticker ? e.ticker.toUpperCase().replace(/[^A-Z.]/g, "") || null : null, verified });
   }
   return out;
 }
