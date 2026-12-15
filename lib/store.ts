@@ -45,6 +45,11 @@ export interface Store {
   updateNews(id: string, patch: Partial<NewsRow>): Promise<void>;
   insertSignal(s: Omit<SignalRow, "id"> & { id?: string }): Promise<SignalRow>;
   activeSources(): Promise<SourceRow[]>;
+  logEmail(e: { kind: string; recipients: string; subject: string; body: string; gmail_id: string | null; status: string; sent_at?: string }): Promise<void>;
+  lastEmail(kind: string): Promise<{ sent_at: string } | null>;
+  inboxSeen(gmailId: string): Promise<boolean>;
+  insertInbox(r: { gmail_id: string; thread_id: string | null; received_at: string | null; classification: string | null; reply_id: string | null }): Promise<void>;
+  clearAlert(kind: string): Promise<void>;
   /** Job lock: returns a release function, or null if a copy of this job is already running. */
   lock(job: string, session?: string): Promise<null | ((status: "done" | "failed" | "skipped", error?: string) => Promise<void>)>;
 }
@@ -94,6 +99,12 @@ export class MemoryStore implements Store {
   async updateNews(id: string, p: Partial<NewsRow>) { Object.assign(this.newsList.find((n) => n.id === id)!, p); }
   async insertSignal(s: Omit<SignalRow, "id"> & { id?: string }) { const row = { ...s, id: s.id ?? uid() } as SignalRow; this.signalsList.push(row); return row; }
   async activeSources() { return this.sourcesList.filter((s) => s.active); }
+  emails: { kind: string; recipients: string; subject: string; body: string; gmail_id: string | null; status: string; sent_at: string }[] = []; inbox: { gmail_id: string; classification: string | null; reply_id: string | null }[] = [];
+  async logEmail(e: { kind: string; recipients: string; subject: string; body: string; gmail_id: string | null; status: string; sent_at?: string }) { this.emails.push({ ...e, sent_at: e.sent_at ?? new Date().toISOString() }); }
+  async lastEmail(kind: string) { const l = this.emails.filter((e) => e.kind === kind && e.status === "sent").pop(); return l ? { sent_at: l.sent_at } : null; }
+  async inboxSeen(id: string) { return this.inbox.some((i) => i.gmail_id === id); }
+  async insertInbox(r: { gmail_id: string; thread_id: string | null; received_at: string | null; classification: string | null; reply_id: string | null }) { if (this.inbox.some((i) => i.gmail_id === r.gmail_id)) throw new Error("duplicate inbox message"); this.inbox.push(r); }
+  async clearAlert(kind: string) { this.alerts = this.alerts.filter((a) => a.kind !== kind); }
   async lock(job: string, session?: string) {
     if (this.running.has(job)) return null;
     this.running.add(job);

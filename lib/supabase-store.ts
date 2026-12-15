@@ -54,6 +54,11 @@ export class SupabaseStore implements Store {
   async logLlm(row: { key_label: string; model: string; purpose: string; input_tokens: number; output_tokens: number; estimated_cost: number }) { await this.db.from("llm_usage").insert(row); }
   async purgeNews() { const r = ok(await this.db.from("news_items").delete().not("id", "is", null).select("id"), "purgeNews") as unknown[]; return r.length; }
   async insertNews(items: NewsRow[]) { if (!items.length) return []; return ok(await this.db.from("news_items").upsert(items, { onConflict: "url", ignoreDuplicates: true }).select(), "insertNews") as NewsRow[]; }
+  async logEmail(e: { kind: string; recipients: string; subject: string; body: string; gmail_id: string | null; status: string; sent_at?: string }) { await this.db.from("emails_sent").insert(e); }
+  async lastEmail(kind: string) { const r = await this.db.from("emails_sent").select("sent_at").eq("kind", kind).eq("status", "sent").order("sent_at", { ascending: false }).limit(1).maybeSingle(); return (r.data as { sent_at: string } | null) ?? null; }
+  async inboxSeen(id: string) { const r = await this.db.from("inbox_messages").select("id").eq("gmail_id", id).maybeSingle(); return !!r.data; }
+  async insertInbox(r: { gmail_id: string; thread_id: string | null; received_at: string | null; classification: string | null; reply_id: string | null }) { ok(await this.db.from("inbox_messages").insert({ ...r, handled_at: new Date().toISOString() }), "insertInbox"); }
+  async clearAlert(kind: string) { await this.db.from("alerts").update({ cleared_at: new Date().toISOString() }).eq("kind", kind).is("cleared_at", null); }
   async newsItems() { return ok(await this.db.from("news_items").select("*"), "newsItems") as NewsRow[]; }
   async updateNews(id: string, patch: Partial<NewsRow>) { ok(await this.db.from("news_items").update(patch).eq("id", id), "updateNews"); }
   /** Lock via the unique partial index on job_runs (job) where status = 'running'. A stale lock older than 20 minutes is released. */
