@@ -180,8 +180,6 @@ insert into public.sources (name, kind) values
   ('SEC EDGAR','Regulator filings'),
   ('Alpaca News (Benzinga)','Trading platform'),
   ('PR Newswire','Press releases'),
-  ('Business Wire','Press releases'),
-  ('GlobeNewswire','Press releases'),
   ('CNBC','News'),
   ('MarketWatch','Journal and news'),
   ('Yahoo Finance','Trading platform'),
