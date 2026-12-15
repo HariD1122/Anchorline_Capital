@@ -59,6 +59,12 @@ export const PILOT = {
     monthlyTime: "04:00",
   },
 
+  // Gemini model (open decision 4). Confirmed 15 Dec 2026: keys 2 and 3 answer on
+  // gemini-3.5-flash and gemini-3.5-flash-lite; gemini-2.5-flash is closed to new users.
+  // Key 1 was rejected as invalid on every model and endpoint tried.
+  geminiModel: "gemini-3.5-flash",
+  geminiFallbackModel: "gemini-3.5-flash-lite",
+
   // Gemini pricing used only for the running-cost estimate (item 22), USD per 1M tokens.
   // Confirm against the current list price of the model chosen at build time.
   llmListPrice: { inputPerM: 0.3, outputPerM: 2.5 },

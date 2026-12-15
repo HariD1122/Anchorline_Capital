@@ -46,12 +46,12 @@ await check(5, "Alpaca trading API", async () => {
   return `status ${a.status}, cash ${a.cash}, clock ok, ${cal.length} Dec trading days`;
 });
 await check(6, "Alpaca market data", async () => {
-  const b = await j(`${E.ALPACA_DATA_URL}/v2/stocks/AAPL/bars?timeframe=1Day&limit=5&feed=iex`, { headers: alpacaH });
+  const b = await j(`${E.ALPACA_DATA_URL}/v2/stocks/AAPL/bars?timeframe=1Day&start=2026-12-01&limit=5&feed=iex`, { headers: alpacaH });
   const n = await j(`${E.ALPACA_DATA_URL}/v1beta1/news?symbols=AAPL&limit=3`, { headers: alpacaH });
   return `${b.bars?.length ?? 0} bars, ${n.news?.length ?? 0} news`;
 });
 await check(7, "Gemini keys", async () => {
-  const model = E.GEMINI_MODEL || "gemini-flash-latest"; const ok = [];
+  const model = E.GEMINI_MODEL || "gemini-3.5-flash"; const ok = [];
   for (const i of [1, 2, 3]) {
     const r = await j(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
       method: "POST", headers: { "x-goog-api-key": E[`GEMINI_API_KEY_${i}`], "Content-Type": "application/json" },
