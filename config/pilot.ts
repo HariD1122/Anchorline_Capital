@@ -41,15 +41,15 @@ export const PILOT = {
   maxItemsPerDay: 150,
   itemsPerGeminiCall: 10,
 
-  // Scoring condition 7: minimum average daily dollar volume (open decision 23).
-  // Set by the owner to $20M on 15 Dec 2026, applied to RAW Alpaca IEX dollar volume (owner's
-  // explicit choice). IEX is only ~2-3% of US volume, so very few stocks will pass condition 7;
-  // expect most signals to lose its 10 points. Lower this number if that proves too strict.
-  // null would block scoring.
+  // Scoring condition 7: minimum average daily dollar volume (open decision 23), set by the owner to $20M on 15 Dec 2026.
+  // Measured on full-market SIP daily bars over the last 20 completed sessions (bug 22 fix, 16 Dec); IEX is used only
+  // as a fallback if SIP is refused, and that fallback is logged. null would block scoring.
   minAvgDailyDollarVolume: 20_000_000 as number | null,
   maxGapPct: 0.08,
 
-  // Schedule (IST) - item 6
+  // Schedule (IST) - item 6. Display values for a normal December day; the code derives every time from the
+  // Alpaca calendar (lib/time.ts): sourcing open-120 min, report open-60, orders open+15, unfilled buys cancelled
+  // open+75, exits close-60 (close-30 on an early close), close-out close+30.
   schedule: {
     inboxMonitorEveryMin: 5,
     sourcing: "18:00",
