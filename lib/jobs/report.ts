@@ -11,6 +11,8 @@ import { isTradingDay, sessionDate, tradingDayNumber, type CalDay } from "../tim
 export interface ReportCtx {
   store: Store; mail: Mail; now: Date; cal: CalDay[]; env?: Record<string, string | undefined>;
   fetchFn?: typeof fetch; gem?: Partial<GeminiOpts>; checkLinks?: boolean;
+  /** Owner-run only: send an updated report even though today's has gone (the subject says "updated"). Never set by the scheduler. */
+  resend?: boolean;
 }
 
 const usd = (n: number) => `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -140,7 +142,7 @@ export async function runReport(ctx: ReportCtx) {
   const { store, mail, now, cal } = ctx; const env = ctx.env ?? process.env; const session = sessionDate(now);
   if (!isTradingDay(cal, session)) { await store.audit("report", "no email: market closed", { session }); return { sent: false, reason: "market closed" }; }
   const prior = await store.lastEmail("report");
-  if (prior && sessionDate(new Date(prior.sent_at)) === session) { await store.audit("report", "skipped: today's report already sent", { session }); return { sent: false, reason: "already sent" }; }
+  if (!ctx.resend && prior && sessionDate(new Date(prior.sent_at)) === session) { await store.audit("report", "skipped: today's report already sent", { session }); return { sent: false, reason: "already sent" }; }
 
   const facts = await buildFacts(store, session, cal);
   if (ctx.checkLinks !== false) for (const p of facts.planned) if (p.link && !(await linkOpens(p.link, ctx.fetchFn ?? fetch))) await store.audit("report", "news link did not open (HTTP 200)", { ticker: p.ticker, link: p.link });
@@ -153,7 +155,7 @@ export async function runReport(ctx: ReportCtx) {
     ({ body, html } = renderBody(facts, w)); problems = verifyReport(facts, body, w);
     if (problems.length) { await store.audit("report", "NOT SENT: verification failed", { problems }); await store.raiseAlert("report_failed_verification", problems.join("; ")); return { sent: false, reason: "verification failed" }; }
   }
-  const subject = `Anchorline Capital daily report - ${new Intl.DateTimeFormat("en-GB", { timeZone: "America/New_York", weekday: "short", day: "numeric", month: "short", year: "numeric" }).format(new Date(`${session}T12:00:00Z`))}`;
+  const subject = `Anchorline Capital daily report${ctx.resend ? " (updated)" : ""} - ${new Intl.DateTimeFormat("en-GB", { timeZone: "America/New_York", weekday: "short", day: "numeric", month: "short", year: "numeric" }).format(new Date(`${session}T12:00:00Z`))}`;
   const to = env.REPORT_TO!; const bcc = env.REPORT_BCC;
   try {
     let r; let usedBcc = !!bcc;
