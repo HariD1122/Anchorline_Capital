@@ -135,6 +135,7 @@ Every test run on the build before the pilot (16–30 Dec 2026). Tests 1–73 ru
 | 29 | Yahoo per-company feeds carry other companies' upgrades (Nestle story counted for Unilever) | ✅ Fixed: the upgrade must name the company |
 | 30 | A long 8-K matched a story on common words only (ORCL earnings 8-K vs AI-chip lease story) | ✅ Fixed: the 8-K must also contain the story's numbers and names |
 | 31 | During market hours today's partial bar was read as a completed day | ✅ Fixed: only completed sessions are used for checks 5 and 7 |
+| 34 | Dashboard email log said "5 buys planned" for the 3-buy updated email (counted into the new scoring table) | ✅ Fixed: the TODAY'S SCORING heading now ends the planned-buys count |
 | 33 | Ticker check dropped two right companies (Mondelēz accent; "Royal Philips" generic first word) | ✅ Fixed: accents ignored; after a generic first word the next word is matched |
 | 32 | Open re-check promoted Grade B stocks to buys that were not in the email (16 Dec: RSVR bought instead of the emailed MRVL) | ✅ Fixed: the re-check can only remove a planned buy, never add one |
 

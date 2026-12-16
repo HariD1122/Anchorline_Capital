@@ -156,7 +156,7 @@ function AiStrip({ d, compact }: { d: Data; compact?: boolean }) {
 /* ---------- Karthik ---------- */
 function mailTitle(e: Row) {
   if (e.kind === "reply") return `Reply: ${String(e.subject).replace(/^re:\s*/i, "")}`;
-  const body = String(e.body ?? ""); const sec = (h: string) => (body.split(h)[1] ?? "").split(/\n\n[A-Z ]+\n/)[0];
+  const body = String(e.body ?? ""); const sec = (h: string) => (body.split(h)[1] ?? "").split(/\n\n[A-Z' ]+\n/)[0]; // headings include TODAY'S SCORING
   const planned = (sec("PLANNED BUYS").match(/^- [A-Z.]{1,6}(?: \(|:)/gm) ?? []).length; const sold = (sec("SOLD SINCE THE LAST REPORT").match(/^- [A-Z.]{1,6}: sold/gm) ?? []).length;
   return `Daily report · ${planned ? `${planned} buy${planned > 1 ? "s" : ""} planned` : "no trades"}${sold ? `, ${sold} sold` : ""}`;
 }
