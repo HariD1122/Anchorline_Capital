@@ -23,7 +23,7 @@ export const PILOT = {
   maxHoldTradingDays: 3, // hard rule
 
   // Grades (item 18)
-  gradeAMin: 75,
+  gradeAMin: 70, // owner decision 16 Dec 2026: Grade A lowered from 75 to 70 (the statement makes this threshold the owner's call)
   gradeBMin: 60,
 
   // Trust (item 19)

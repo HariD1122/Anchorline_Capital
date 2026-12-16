@@ -29,8 +29,8 @@ test("hard gate: condition 1 or 2 at zero makes total 0", () => {
   assert.equal(c.total, 0);
 });
 
-test("grade boundaries: 74 is B, 75 is A; 60 B, 59 C", () => {
-  assert.equal(gradeFor(74, 20, 15), "B"); assert.equal(gradeFor(75, 20, 15), "A");
+test("grade boundaries: 69 is B, 70 is A; 60 B, 59 C", () => {
+  assert.equal(gradeFor(69, 20, 15), "B"); assert.equal(gradeFor(70, 20, 15), "A");
   assert.equal(gradeFor(60, 20, 15), "B"); assert.equal(gradeFor(59, 20, 15), "C");
   assert.equal(gradeFor(80, 0, 15), "B"); // gates required for A
 });

@@ -4,7 +4,7 @@
 import { PILOT } from "../config/pilot.ts";
 import type { Broker } from "./broker.ts";
 import { runLocked, runOrders, cancelUnfilled, runMonitor, runExits, runCloseOut, type Ctx } from "./jobs/trading.ts";
-import { runPipeline, type MarketData } from "./jobs/pipeline.ts";
+import { runPipeline, type MarketData, type PipelineCtx } from "./jobs/pipeline.ts";
 import { runReport } from "./jobs/report.ts";
 import { runInbox } from "./jobs/inbox.ts";
 import type { Mail } from "./mail.ts";
@@ -15,7 +15,7 @@ import { findDay, sessionDate, sessionSchedule, type CalDay } from "./time.ts";
 export const JOBS = ["inbox", "pipeline", "report", "orders", "monitor", "exits", "closeout", "monthly"] as const;
 export type JobName = (typeof JOBS)[number];
 
-export interface Runtime { store: Store; broker: Broker; mail: Mail; market: MarketData; cal: CalDay[]; env?: Record<string, string | undefined>; monthlyIO?: MonthlyIO; fetchFn?: typeof fetch; gapMs?: number; sleep?: (ms: number) => Promise<void> }
+export interface Runtime { store: Store; broker: Broker; mail: Mail; market: MarketData; edgar?: PipelineCtx["edgar"]; cal: CalDay[]; env?: Record<string, string | undefined>; monthlyIO?: MonthlyIO; fetchFn?: typeof fetch; gapMs?: number; sleep?: (ms: number) => Promise<void> }
 
 const WINDOW_MIN = 25;
 const within = (now: Date, from: Date, minutes: number) => now >= from && now.getTime() <= from.getTime() + minutes * 60000;
@@ -47,11 +47,11 @@ export function isDue(job: JobName, now: Date, cal: CalDay[], opts: { ignorePilo
 export async function runJob(job: JobName, rt: Runtime, now: Date, force = false): Promise<{ ran: boolean; skipped?: string; error?: string; result?: unknown }> {
   if (!force && !isDue(job, now, rt.cal)) return { ran: false, skipped: "not due" };
   const session = sessionDate(now);
-  const ctx: Ctx = { store: rt.store, broker: rt.broker, now, cal: rt.cal };
+  const ctx: Ctx = { store: rt.store, broker: rt.broker, now, cal: rt.cal, market: rt.market };
   const out = await runLocked(rt.store, job, session, async () => {
     switch (job) {
       case "inbox": return runInbox({ store: rt.store, mail: rt.mail, now, env: rt.env, fetchFn: rt.fetchFn, gem: { minGapMs: rt.gapMs, sleep: rt.sleep } });
-      case "pipeline": return runPipeline({ store: rt.store, broker: rt.broker, market: rt.market, now, cal: rt.cal, env: rt.env, fetchFn: rt.fetchFn, gapMs: rt.gapMs, sleep: rt.sleep });
+      case "pipeline": return runPipeline({ store: rt.store, broker: rt.broker, market: rt.market, edgar: rt.edgar, now, cal: rt.cal, env: rt.env, fetchFn: rt.fetchFn, gapMs: rt.gapMs, sleep: rt.sleep });
       case "report": return runReport({ store: rt.store, mail: rt.mail, now, cal: rt.cal, env: rt.env, fetchFn: rt.fetchFn, gem: { minGapMs: rt.gapMs, sleep: rt.sleep } });
       case "orders": return runOrders(ctx);
       case "monitor": {

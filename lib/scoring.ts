@@ -1,4 +1,6 @@
 // Scoreboard: 8 weighted conditions, 0-100. Code does all the maths; Gemini only supplies labels.
+import { PILOT } from "../config/pilot.ts";
+const GRADES = { a: PILOT.gradeAMin, b: PILOT.gradeBMin };
 
 export const WEIGHTS = [20, 15, 15, 10, 10, 10, 10, 10] as const; // sums to 100
 
@@ -36,13 +38,13 @@ export interface Score {
   gate: "ok" | "c1_zero" | "c2_zero" | "proof_failed" | "negative";
 }
 
-export function gradeFor(total: number, c1: number, c2: number, thresholds = { a: 75, b: 60 }): "A" | "B" | "C" {
+export function gradeFor(total: number, c1: number, c2: number, thresholds = GRADES): "A" | "B" | "C" {
   if (total >= thresholds.a && c1 > 0 && c2 > 0) return "A";
   if (total >= thresholds.b) return "B";
   return "C";
 }
 
-export function scoreSignal(i: ScoreInput, thresholds = { a: 75, b: 60 }): Score {
+export function scoreSignal(i: ScoreInput, thresholds = GRADES): Score {
   if (i.minAvgDailyDollarVolume == null) {
     throw new Error("Liquidity threshold (open decision 23) is not set; scoring is blocked.");
   }

@@ -24,7 +24,7 @@ function oracle(i: ScoreInput) { // straight from the scoreboard table in the bu
   const c8 = Math.min(1, Math.max(0.1, i.sourceTrust)) * 10; // "trust score (0.1-1.0) x 10", unrounded
   const c = [c1, c2, c3, c4, c5, c6, c7, c8];
   const total = c1 === 0 || c2 === 0 ? 0 : c.reduce((a, b) => a + b, 0);
-  return { c, total, grade: total >= 75 && c1 > 0 && c2 > 0 ? "A" : total >= 60 ? "B" : "C" };
+  return { c, total, grade: total >= 70 && c1 > 0 && c2 > 0 ? "A" : total >= 60 ? "B" : "C" };
 }
 const N = 200_000; const t1 = performance.now();
 const mism = { c1: 0, c2: 0, c3: 0, c4: 0, c5: 0, c6: 0, c7: 0, c8_rounding: 0, c8_other: 0, total_beyond_rounding: 0, grade: 0, grade_changed_by_rounding: 0, out_of_range: 0 };

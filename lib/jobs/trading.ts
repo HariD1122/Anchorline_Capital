@@ -5,8 +5,11 @@ import { PILOT } from "../../config/pilot.ts";
 import { approveBuy, dailyLossLimitHit, exitsDue, monitorActions, type Portfolio, type RiskConfig, DEFAULT_RISK } from "../rules.ts";
 import { isFinal, type Store, type TradeRow } from "../store.ts";
 import { isTradingDay, monthOf, sessionDate, tradingDayNumber, type CalDay } from "../time.ts";
+import { gradeFor } from "../scoring.ts";
+import type { SignalRow } from "../store.ts";
 
-export interface Ctx { store: Store; broker: Broker; now: Date; cal: CalDay[]; risk?: RiskConfig }
+export interface OpeningCheck { opening?(ticker: string, session: string): Promise<{ gapPct: number | null; volumeRatio: number | null; avgDollarVolume: number | null; last: number | null } | null> }
+export interface Ctx { store: Store; broker: Broker; now: Date; cal: CalDay[]; risk?: RiskConfig; market?: OpeningCheck }
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
 /** Run a job under a lock so two copies never run at once; a failure is logged and the next run still happens. */
@@ -36,12 +39,42 @@ async function portfolioView(ctx: Ctx, session: string) {
   return { pf, acct, open, dayStartValue };
 }
 
+// ------------------------------------------------------------------ re-check at the open (bug 24)
+/** The 6:00 pm scores use the last completed session. At 8:15 pm IST the news has met the market, so conditions 5 and 7 are measured
+ *  again: the first 15 minutes' volume against its own 20-day average, and the move since the previous close. Planned buys that fall
+ *  below Grade A are dropped; Grade B signals that reach Grade A go to the rule engine like any other. Done once per signal. */
+export async function recheckAtOpen(ctx: Ctx, session: string) {
+  if (!ctx.market?.opening) return;
+  const { store } = ctx; let changed = 0;
+  const done = new Set(((await store.getSetting<{ session: string; ids: string[] }>("open_recheck")) ?? { session: "", ids: [] as string[] }).ids);
+  const todo = (await store.signals(session)).filter((s) => (s.decision === "planned" || s.decision === "watch") && s.c1 != null && !done.has(s.id));
+  for (const s of todo) {
+    const o = await ctx.market.opening(s.ticker, session).catch(() => null); done.add(s.id);
+    if (!o) { await store.audit("orders", "open re-check skipped: no market data", { ticker: s.ticker }); continue; }
+    const c5 = o.volumeRatio == null ? s.c5 ?? 0 : o.volumeRatio >= 2 ? 10 : o.volumeRatio >= 1.5 ? 5 : 0;
+    const liquid = o.avgDollarVolume != null && PILOT.minAvgDailyDollarVolume != null && o.avgDollarVolume >= PILOT.minAvgDailyDollarVolume;
+    const gapped = o.gapPct != null && Math.abs(o.gapPct) > PILOT.maxGapPct;
+    const c7 = o.gapPct == null && o.avgDollarVolume == null ? s.c7 ?? 0 : liquid && !gapped ? 10 : 0;
+    const total = (s.c1 ?? 0) + (s.c2 ?? 0) + (s.c3 ?? 0) + (s.c4 ?? 0) + c5 + (s.c6 ?? 0) + c7 + (s.c8 ?? 0);
+    const grade = (s.c1 ?? 0) > 0 && (s.c2 ?? 0) > 0 ? gradeFor(total, s.c1 ?? 0, s.c2 ?? 0) : "C";
+    const patch: Partial<SignalRow> = { c5, c7, total, grade };
+    if (s.decision === "planned" && grade !== "A") patch.decision = "rejected";
+    if (s.decision === "watch" && grade === "A") patch.decision = "planned";
+    if (c5 !== s.c5 || c7 !== s.c7) { await store.updateSignal(s.id, patch); changed++; }
+    await store.audit("orders", patch.decision === "rejected" ? "dropped at the open: no longer Grade A" : patch.decision === "planned" ? "reached Grade A at the open" : "re-checked at the open",
+      { ticker: s.ticker, from: s.total, to: total, grade, gapPct: o.gapPct, openVolumeRatio: o.volumeRatio });
+  }
+  await store.setSetting("open_recheck", { session, ids: [...done] });
+  return { changed };
+}
+
 // ------------------------------------------------------------------ orders (8:15 pm IST)
 export async function runOrders(ctx: Ctx) {
   const { store, broker } = ctx; const risk = ctx.risk ?? DEFAULT_RISK;
   const session = sessionDate(ctx.now);
   if (!isTradingDay(ctx.cal, session)) { await store.audit("orders", "skipped: market closed", { session }); return { placed: 0 }; }
   const { pf } = await portfolioView(ctx, session);
+  await recheckAtOpen(ctx, session);
   const todays = await store.signals(session);
   const day = {
     boughtToday: todays.filter((s) => ["ordered", "bought"].includes(s.decision)).map((s) => s.ticker),
@@ -66,8 +99,16 @@ export async function runOrders(ctx: Ctx) {
     });
     // Record the order first (client id is unique), then send it; a retry can never double-order.
     await store.insertOrder({ trade_id: trade.id, alpaca_order_id: null, client_order_id: o.clientOrderId, side: "buy", limit_price: o.limitPrice, quantity: o.qty, status: "new", filled_price: null, filled_at: null });
-    const bo = await broker.placeOrder({ symbol: o.symbol, side: "buy", qty: o.qty, type: "limit", limitPrice: o.limitPrice, clientOrderId: o.clientOrderId });
-    await store.updateOrder(o.clientOrderId, { alpaca_order_id: bo.id, status: bo.status });
+    try {
+      const bo = await broker.placeOrder({ symbol: o.symbol, side: "buy", qty: o.qty, type: "limit", limitPrice: o.limitPrice, clientOrderId: o.clientOrderId });
+      await store.updateOrder(o.clientOrderId, { alpaca_order_id: bo.id, status: bo.status });
+    } catch (e) {
+      // The broker refused this order: close it out cleanly and carry on with the next buy (bug 25).
+      const msg = e instanceof Error ? e.message : String(e);
+      await store.updateOrder(o.clientOrderId, { status: "rejected" }); await store.updateTrade(trade.id, { status: "cancelled" }); await store.updateSignal(s.id, { decision: "rejected" });
+      await store.audit("orders", "broker refused the order", { signal: s.id, ticker: s.ticker, error: msg.slice(0, 200) });
+      continue;
+    }
     await store.updateSignal(s.id, { decision: "ordered" });
     pf.cash -= o.qty * o.limitPrice; day.newBuysToday++; day.boughtToday.push(s.ticker); placed++;
   }
@@ -81,8 +122,14 @@ export async function syncFills(ctx: Ctx) {
   for (const o of await store.orders({ openOnly: true })) {
     if (!o.alpaca_order_id) continue;
     const bo = await broker.getOrder(o.alpaca_order_id);
-    if (bo.status === o.status) continue;
+    if (bo.status === o.status && (bo.filledAvgPrice ?? null) === (o.filled_price ?? null)) continue; // a part-fill can grow without a status change
     await store.updateOrder(o.client_order_id, { status: bo.status, filled_price: bo.filledAvgPrice, filled_at: bo.filledAt });
+    // A part-filled buy is a real position: open the trade now so the stop-loss and the 10% cap watch it (bug 27).
+    if (!isFinal(bo.status) && o.side === "buy" && o.trade_id && bo.filledQty > 0) {
+      await store.updateTrade(o.trade_id, { status: "open", buy_date: sessionDate(bo.filledAt ? new Date(bo.filledAt) : ctx.now), buy_price: bo.filledAvgPrice, quantity: bo.filledQty });
+      await store.audit("orders", "buy part-filled", { client_order_id: o.client_order_id, qty: bo.filledQty, price: bo.filledAvgPrice });
+      changed++; continue;
+    }
     if (!isFinal(bo.status) || !o.trade_id) continue;
     changed++;
     const trade = (await store.trades()).find((t) => t.id === o.trade_id)!;

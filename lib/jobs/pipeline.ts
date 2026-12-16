@@ -5,33 +5,79 @@ import { extractBatch, type Extraction } from "../extract.ts";
 import { AllKeysFailed } from "../gemini.ts";
 import { approveBuy, DEFAULT_RISK } from "../rules.ts";
 import { scoreSignal } from "../scoring.ts";
-import { fetchAll, prefilter, toNewsRow, type RawItem } from "../sourcing.ts";
+import { fetchAll, fetchCandidateNews, prefilter, toNewsRow, type RawItem } from "../sourcing.ts";
+import { checkTicker, companyReleaseConfirms, isUpgrade, mentionsCompany, type Asset, type Evidence } from "../confirm.ts";
 import type { NewsRow, Store } from "../store.ts";
 import { isTradingDay, monthOf, sessionDate, type CalDay } from "../time.ts";
 
-export interface MarketStats { avgDollarVolume: number | null; volumeRatio: number | null; gapPct: number | null; lastClose: number | null }
-export interface MarketData { stats(ticker: string): Promise<MarketStats | null> }
+export interface MarketStats { avgDollarVolume: number | null; volumeRatio: number | null; gapPct: number | null; lastClose: number | null; liquidityFeed?: "sip" | "iex" }
+/** Checks repeated at the 8:15 pm IST order time, once the news has met the market (bug 24). */
+export interface OpeningStats { gapPct: number | null; volumeRatio: number | null; avgDollarVolume: number | null; last: number | null }
+export interface MarketData {
+  stats(ticker: string, newsAt?: string): Promise<MarketStats | null>;
+  asset?(ticker: string): Promise<Asset | null>;
+  opening?(ticker: string, session: string): Promise<OpeningStats | null>;
+}
 
-/** Alpaca free IEX daily bars: volume is approximate (open decision 21). */
+type Bar = { t: string; c: number; v: number };
+const nyDate = (iso: string) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(iso));
+const nyTime = (iso: string) => new Intl.DateTimeFormat("en-GB", { timeZone: "America/New_York", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(iso));
+
+/** Alpaca market data. Liquidity and gap (condition 7) use full-market SIP daily bars; unusual volume (condition 5) uses IEX, as the statement names. */
 export class AlpacaMarketData implements MarketData {
-  private env: Record<string, string | undefined>; private f: typeof fetch;
-  constructor(env: Record<string, string | undefined> = process.env, f: typeof fetch = fetch) { this.env = env; this.f = f; }
-  async stats(ticker: string): Promise<MarketStats | null> {
-    const start = new Date(Date.now() - 45 * 86400e3).toISOString().slice(0, 10);
-    const r = await this.f(`${(this.env.ALPACA_DATA_URL ?? "https://data.alpaca.markets").replace(/\/+$/, "")}/v2/stocks/${encodeURIComponent(ticker)}/bars?timeframe=1Day&start=${start}&limit=40&feed=iex`, {
-      headers: { "APCA-API-KEY-ID": this.env.ALPACA_API_KEY_ID ?? "", "APCA-API-SECRET-KEY": this.env.ALPACA_API_SECRET_KEY ?? "" },
-    });
+  private env: Record<string, string | undefined>; private f: typeof fetch; private asOf?: Date;
+  /** `asOf` replays the data as it stood at a past moment (used only by the replay script). */
+  constructor(env: Record<string, string | undefined> = process.env, f: typeof fetch = fetch, asOf?: Date) { this.env = env; this.f = f; this.asOf = asOf; }
+  private h() { return { "APCA-API-KEY-ID": this.env.ALPACA_API_KEY_ID ?? "", "APCA-API-SECRET-KEY": this.env.ALPACA_API_SECRET_KEY ?? "" }; }
+  private data() { return (this.env.ALPACA_DATA_URL ?? "https://data.alpaca.markets").replace(/\/+$/, ""); }
+  private async bars(ticker: string, feed: "sip" | "iex", timeframe = "1Day", days = 45, limit = 40): Promise<Bar[] | null> {
+    const now = this.asOf?.getTime() ?? Date.now();
+    const start = new Date(now - days * 86400e3).toISOString().slice(0, 10);
+    const end = new Date(now - (feed === "sip" ? 16 * 60e3 : 0)).toISOString(); // the free plan serves SIP data older than 15 minutes
+    const r = await this.f(`${this.data()}/v2/stocks/${encodeURIComponent(ticker)}/bars?timeframe=${timeframe}&start=${start}&end=${encodeURIComponent(end)}&limit=${limit}&feed=${feed}`, { headers: this.h() });
     if (!r.ok) return null;
-    const bars = ((await r.json()) as { bars?: { c: number; v: number }[] }).bars ?? [];
-    if (bars.length < 6) return null;
-    const last = bars[bars.length - 1]; const prior = bars.slice(-21, -1);
-    const avgV = prior.reduce((a, b) => a + b.v, 0) / prior.length;
+    return ((await r.json()) as { bars?: Bar[] }).bars ?? [];
+  }
+  /** Volume and liquidity use completed sessions only. The gap is the latest price (pre-market included) against the close before the news. */
+  async stats(ticker: string, newsAt?: string): Promise<MarketStats | null> {
+    const today = nyDate(new Date(this.asOf?.getTime() ?? Date.now()).toISOString());
+    const iexAll = await this.bars(ticker, "iex");
+    let sipAll = await this.bars(ticker, "sip"); let liquidityFeed: "sip" | "iex" = "sip";
+    if (!sipAll || sipAll.filter((b) => nyDate(b.t) < today).length < 6) { sipAll = iexAll; liquidityFeed = "iex"; } // SIP refused: fall back so the run never breaks (logged by the pipeline)
+    if (!sipAll) return null;
+    const sip = sipAll.filter((b) => nyDate(b.t) < today); if (sip.length < 6) return null;
+    const prior = sip.slice(-20);
     const avgDollar = prior.reduce((a, b) => a + b.v * b.c, 0) / prior.length;
-    return { avgDollarVolume: avgDollar, volumeRatio: avgV > 0 ? last.v / avgV : null, gapPct: prior.length ? (last.c - prior[prior.length - 1].c) / prior[prior.length - 1].c : null, lastClose: last.c };
+    let volumeRatio: number | null = null;
+    const iex = (iexAll ?? []).filter((b) => nyDate(b.t) < today);
+    if (iex.length >= 6) { const il = iex[iex.length - 1]; const ip = iex.slice(-21, -1); const avgV = ip.reduce((a, b) => a + b.v, 0) / ip.length; volumeRatio = avgV > 0 ? il.v / avgV : null; }
+    const latest = sipAll[sipAll.length - 1].c;
+    const newsDay = newsAt ? nyDate(newsAt) : sip[sip.length - 1].t.slice(0, 10);
+    const before = sip.filter((b) => nyDate(b.t) < newsDay); const ref = (before.length ? before[before.length - 1] : sip[sip.length - 2]).c;
+    return { avgDollarVolume: avgDollar, volumeRatio, gapPct: ref ? (latest - ref) / ref : null, lastClose: latest, liquidityFeed };
+  }
+  async asset(ticker: string): Promise<Asset | null> {
+    const r = await this.f(`https://paper-api.alpaca.markets/v2/assets/${encodeURIComponent(ticker)}`, { headers: this.h() });
+    if (!r.ok) return null;
+    const a = (await r.json()) as Asset; return { name: a.name, exchange: a.exchange, tradable: a.tradable, status: a.status };
+  }
+  /** At the order time: the move since the previous close (live price) and the first 15 minutes' volume against its own 20-day average. */
+  async opening(ticker: string, session: string): Promise<OpeningStats | null> {
+    const daily = (await this.bars(ticker, "sip")) ?? (await this.bars(ticker, "iex")); if (!daily) return null;
+    const before = daily.filter((b) => nyDate(b.t) < session); if (before.length < 6) return null;
+    const prevClose = before[before.length - 1].c; const prior = before.slice(-20);
+    const avgDollar = prior.reduce((a, b) => a + b.v * b.c, 0) / prior.length;
+    const lt = await this.f(`${this.data()}/v2/stocks/${encodeURIComponent(ticker)}/trades/latest?feed=iex`, { headers: this.h() });
+    const last = lt.ok ? ((await lt.json()) as { trade?: { p: number } }).trade?.p ?? null : null;
+    const q = (await this.bars(ticker, "iex", "15Min", 35, 10000)) ?? [];
+    const opens = q.filter((b) => nyTime(b.t) === "09:30");
+    const today = opens.find((b) => nyDate(b.t) === session); const past = opens.filter((b) => nyDate(b.t) < session).slice(-20);
+    const avg = past.length ? past.reduce((a, b) => a + b.v, 0) / past.length : 0;
+    return { gapPct: last != null ? (last - prevClose) / prevClose : null, volumeRatio: today && avg > 0 ? today.v / avg : null, avgDollarVolume: avgDollar, last };
   }
 }
 
-export interface PipelineCtx { store: Store; broker: Broker; market: MarketData; now: Date; cal: CalDay[]; fetchFn?: typeof fetch; env?: Record<string, string | undefined>; gapMs?: number; sleep?: (ms: number) => Promise<void> }
+export interface PipelineCtx { store: Store; broker: Broker; market: MarketData; now: Date; cal: CalDay[]; edgar?: { evidence(ticker: string, company: string | null, proof: string, now: Date): Promise<Evidence> }; fetchFn?: typeof fetch; env?: Record<string, string | undefined>; gapMs?: number; sleep?: (ms: number) => Promise<void> }
 
 const hoursSince = (iso: string, now: Date) => (now.getTime() - +new Date(iso)) / 3600e3;
 
@@ -93,15 +139,37 @@ export async function runPipeline(ctx: PipelineCtx) {
   const scored: { signalId: string; ticker: string; total: number; grade: string; decision: string }[] = [];
 
   const already = new Set((await store.signals(session)).map((x) => x.ticker));
+  // Yahoo Finance is a per-company feed: fetched for today's candidates only, and used as extra evidence for condition 6.
+  const pending = [...byTicker.keys()].filter((t) => !already.has(t));
+  const yahoo = await fetchCandidateNews(await store.source("Yahoo Finance"), pending, now, ctx.fetchFn).catch(() => [] as RawItem[]);
+  if (pending.length) await store.audit("pipeline", "candidate news fetched (Yahoo Finance)", { candidates: pending.length, items: yahoo.length });
+  const tickerOf = (n: NewsRow & { id?: string }) => (n.id ? ex.get(n.id)?.ticker : undefined) ?? (n.extraction as Extraction | undefined)?.ticker ?? n.ticker;
   for (const [ticker, { row, e }] of byTicker) {
     if (already.has(ticker)) continue;
+    // Ticker check: a wrong or untradable ticker is never scored, so it can never be bought (bug 19).
+    let listedName: string | null = null;
+    if (ctx.market.asset) {
+      const asset = await ctx.market.asset(ticker).catch(() => undefined); listedName = asset?.name ?? null;
+      if (asset !== undefined) {
+        const tc = checkTicker(ticker, e.company, row.title, asset);
+        if (!tc.ok) { await store.audit("pipeline", "dropped: ticker check failed", { ticker, company: e.company, reason: tc.reason }); continue; }
+      }
+    }
     const src = (await store.source(row.source_name)) ?? { trust: PILOT.trustStart };
-    const edgar8k = all.some((n) => n.source_name === "SEC EDGAR" && (n.ticker === ticker || ex.get(n.id!)?.ticker === ticker) && /^8-K/i.test(n.title));
-    const upgrade = all.some((n) => (n.ticker === ticker || ex.get(n.id!)?.ticker === ticker) && /analyst/i.test(`${n.title} ${n.excerpt ?? ""}`) && /upgrad/i.test(n.title) && hoursSince(n.published_at, now) <= 48);
-    const m = await ctx.market.stats(ticker).catch(() => null);
+    // Condition 1: confirmed in the company's own 8-K (content must match the event) or in its own press release.
+    const ev: Evidence = ctx.edgar ? await ctx.edgar.evidence(ticker, e.company, e.proof_sentence, now) : { confirmed8k: null, insiderBuy: null };
+    const feed8k = !ctx.edgar && all.some((n) => n.source_name === "SEC EDGAR" && tickerOf(n) === ticker && /^8-K/i.test(n.title));
+    const release = companyReleaseConfirms(ticker, e.company, e.proof_sentence, all.filter((n) => hoursSince(n.published_at, now) <= 48));
+    const confirmed = !!ev.confirmed8k || release || feed8k;
+    // Condition 6: an analyst upgrade of this company in the last 2 days (any source, Yahoo included), or a non-routine insider purchase.
+    const upgradeItem = [...all, ...yahoo].find((n) => (n.ticker === ticker || tickerOf(n as NewsRow & { id?: string }) === ticker) && isUpgrade(n.title, n.excerpt) && mentionsCompany(`${n.title} ${n.excerpt ?? ""}`, [e.company, listedName], ticker) && hoursSince(n.published_at, now) <= 48);
+    const upgrade = !!upgradeItem || !!ev.insiderBuy;
+    if (confirmed || upgrade) await store.audit("pipeline", "evidence found", { ticker, sec8k: ev.confirmed8k, companyRelease: release, upgrade: upgradeItem ? { title: upgradeItem.title, url: upgradeItem.url } : null, insiderBuy: ev.insiderBuy });
+    const m = await ctx.market.stats(ticker, row.published_at).catch(() => null);
+    if (m?.liquidityFeed === "iex") await store.audit("pipeline", "full-market volume unavailable; IEX used for liquidity", { ticker });
     const s = scoreSignal({
       proofVerified: e.verified, direction: "positive",
-      eventStatus: edgar8k ? "confirmed" : e.event_type && e.event_type.toLowerCase() !== "none" ? "clear" : "none",
+      eventStatus: confirmed ? "confirmed" : e.event_type && e.event_type.toLowerCase() !== "none" ? "clear" : "none",
       ageHours: hoursSince(row.published_at, now), rehash: e.is_rehash,
       surprise: e.earnings ? { kind: "earnings", epsBeat: !!e.earnings.eps_beat, revenueBeat: !!e.earnings.revenue_beat } : { kind: "other", size: e.size },
       tonePositive: e.tone_positive, aboutFundamentals: e.about_fundamentals, volumeRatio: m?.volumeRatio ?? null, expertConfirmation: upgrade,

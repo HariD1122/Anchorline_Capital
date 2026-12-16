@@ -5,7 +5,7 @@ import { OAuth2Client } from "google-auth-library";
 export class InvalidGrant extends Error { constructor(msg: string) { super(msg); this.name = "InvalidGrant"; } }
 
 export interface InMessage { id: string; threadId: string; from: string; subject: string; messageId: string; date: string; body: string }
-export interface OutMail { to: string; bcc?: string; subject: string; text: string; inReplyTo?: string; references?: string; threadId?: string }
+export interface OutMail { to: string; bcc?: string; subject: string; text: string; html?: string; inReplyTo?: string; references?: string; threadId?: string }
 
 export interface Mail {
   /** Message ids from the given sender received after `afterEpochSec` that do not carry the processed label. */
@@ -22,8 +22,13 @@ const encSubject = (s: string) => (/^[\x20-\x7e]*$/.test(s) ? s : `=?UTF-8?B?${B
 export function buildRaw(from: string, m: OutMail): string {
   const h = [`From: ${from}`, `To: ${m.to}`, ...(m.bcc ? [`Bcc: ${m.bcc}`] : []), `Subject: ${encSubject(m.subject)}`,
     ...(m.inReplyTo ? [`In-Reply-To: ${m.inReplyTo}`, `References: ${m.references ?? m.inReplyTo}`] : []),
-    "MIME-Version: 1.0", "Content-Type: text/plain; charset=UTF-8", "Content-Transfer-Encoding: base64"];
-  return b64u(`${h.join("\r\n")}\r\n\r\n${Buffer.from(m.text, "utf8").toString("base64")}`);
+    "MIME-Version: 1.0"];
+  const b64 = (t: string) => Buffer.from(t, "utf8").toString("base64").replace(/(.{76})/g, "$1\r\n");
+  if (!m.html) return b64u(`${[...h, "Content-Type: text/plain; charset=UTF-8", "Content-Transfer-Encoding: base64"].join("\r\n")}\r\n\r\n${b64(m.text)}`);
+  // HTML email with a plain-text copy for mail apps that cannot show HTML.
+  const boundary = `anchorline-${Date.now().toString(36)}`;
+  const part = (type: string, body: string) => `--${boundary}\r\nContent-Type: ${type}; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n${b64(body)}\r\n`;
+  return b64u(`${[...h, `Content-Type: multipart/alternative; boundary="${boundary}"`].join("\r\n")}\r\n\r\n${part("text/plain", m.text)}${part("text/html", m.html)}--${boundary}--\r\n`);
 }
 
 export class GmailMail implements Mail {

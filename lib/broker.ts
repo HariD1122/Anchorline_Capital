@@ -31,8 +31,9 @@ interface AlpacaOrderJson {
   id: string; client_order_id: string; symbol: string; side: "buy" | "sell"; type: "limit" | "market"; qty: string;
   limit_price: string | null; status: string; filled_qty: string; filled_avg_price: string | null; filled_at: string | null;
 }
+// "pending_cancel" is not final: a fill can still arrive, so it stays open until Alpaca says canceled (bug 27).
 const mapStatus = (s: string): OrderStatus =>
-  s === "filled" ? "filled" : s === "partially_filled" ? "partially_filled" : s === "canceled" || s === "pending_cancel" ? "canceled" : s === "rejected" ? "rejected" : s === "expired" || s === "done_for_day" ? "expired" : "new";
+  s === "filled" ? "filled" : s === "partially_filled" ? "partially_filled" : s === "canceled" ? "canceled" : s === "rejected" ? "rejected" : s === "expired" || s === "done_for_day" ? "expired" : "new";
 const mapOrder = (o: AlpacaOrderJson): BrokerOrder => ({
   id: o.id, clientOrderId: o.client_order_id, symbol: o.symbol, side: o.side, type: o.type, qty: Number(o.qty),
   limitPrice: o.limit_price ? Number(o.limit_price) : null, status: mapStatus(o.status), filledQty: Number(o.filled_qty ?? 0),
@@ -89,7 +90,7 @@ export class AlpacaBroker implements Broker {
 // ---------------------------------------------------------------- Fake broker for tests
 export class FakeBroker implements Broker {
   cash: number; prices = new Map<string, number>(); positions = new Map<string, { qty: number; avg: number }>();
-  orders: BrokerOrder[] = []; calendar: CalDay[]; placed = 0; private seq = 0;
+  orders: BrokerOrder[] = []; calendar: CalDay[]; placed = 0; private seq = 0; refuse = new Set<string>();
   constructor(cash = 100_000, calendar: CalDay[] = []) { this.cash = cash; this.calendar = calendar; }
   setPrice(sym: string, p: number) { this.prices.set(sym, p); }
   async getAccount() {
@@ -101,6 +102,7 @@ export class FakeBroker implements Broker {
   async getCalendar(start: string, end: string) { return this.calendar.filter((d) => d.date >= start && d.date <= end); }
   async placeOrder(r: OrderRequest) {
     const dup = this.orders.find((o) => o.clientOrderId === r.clientOrderId); if (dup) return dup;
+    if (this.refuse.has(r.symbol)) throw Object.assign(new Error(`Alpaca 422: asset ${r.symbol} is not tradable`), { status: 422 });
     if (r.side === "sell" && (this.positions.get(r.symbol)?.qty ?? 0) < r.qty) throw new Error("FakeBroker: shorting refused");
     if (r.side === "buy" && r.type === "limit" && r.qty * (r.limitPrice ?? 0) > this.cash) throw new Error("FakeBroker: margin refused (insufficient cash)");
     const o: BrokerOrder = { id: "fake-" + ++this.seq, clientOrderId: r.clientOrderId, symbol: r.symbol, side: r.side, type: r.type, qty: r.qty, limitPrice: r.limitPrice ?? null, status: "new", filledQty: 0, filledAvgPrice: null, filledAt: null };
@@ -116,6 +118,12 @@ export class FakeBroker implements Broker {
       if (o.side === "buy" && o.type === "limit" && px <= (o.limitPrice ?? 0)) this.fill(o, px, nowIso);
       if (o.side === "sell" && o.type === "market") this.fill(o, px, nowIso);
     }
+  }
+  /** Simulated part-fill of an open buy. */
+  partFill(id: string, qty: number, px: number, at = new Date().toISOString()) {
+    const o = this.orders.find((x) => x.id === id)!; const pos = this.positions.get(o.symbol) ?? { qty: 0, avg: 0 };
+    pos.avg = (pos.avg * pos.qty + px * qty) / (pos.qty + qty); pos.qty += qty; this.cash -= px * qty; this.positions.set(o.symbol, pos);
+    o.status = "partially_filled"; o.filledQty += qty; o.filledAvgPrice = px; o.filledAt = at;
   }
   private fill(o: BrokerOrder, px: number, at: string) {
     const pos = this.positions.get(o.symbol) ?? { qty: 0, avg: 0 };

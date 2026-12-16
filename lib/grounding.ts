@@ -29,7 +29,7 @@ const ALIASES: Record<string, string[]> = {
   washington: ["dc", "d.c", "washington", "white house", "congress", "senat", "lawmaker", "capitol"], congressional: ["congress", "senat", "lawmaker", "house"], policymakers: ["fed", "policy", "lawmaker", "officials"], wall: ["wall street", "analyst", "estimates", "consensus", "upgrade", "downgrade", "price target", "outperform", "underperform", "rating"], street: ["wall street", "street", "analyst", "estimates", "consensus", "upgrade", "downgrade", "price target", "outperform", "rating"],
   fda: ["food and drug"], food: ["fda"], drug: ["fda", "drug"], administration: ["fda", "administration"], sec: ["securities and exchange", "8-k", "10-k", "10-q", "filer"], securities: ["sec", "securities"], exchange: ["sec", "exchange"], commission: ["sec", "commission"],
   federal: ["fed", "federal"], central: ["fed", "federal reserve", "central bank", "ecb", "boj"], bank: ["fed", "bank", "ecb", "boj"], reserve: ["fed", "reserve"], fed: ["federal reserve"], eu: ["european union"], european: ["eu", "europe"], union: ["eu", "union"],
-  q: ["quarter", "q1", "q2", "q3", "q4"], quarter: ["q1", "q2", "q3", "q4", "quarter"], first: ["q1", "first"], second: ["q2", "second"], third: ["q3", "third"], fourth: ["q4", "fourth"],
+  ai: ["artificial intelligence", "a.i"], q: ["quarter", "q1", "q2", "q3", "q4"], quarter: ["q1", "q2", "q3", "q4", "quarter"], first: ["q1", "first"], second: ["q2", "second"], third: ["q3", "third"], fourth: ["q4", "fourth"],
 };
 const STATES: Record<string, string> = { alabama: "al", alaska: "ak", arizona: "az", arkansas: "ar", california: "ca", colorado: "co", connecticut: "ct", delaware: "de", florida: "fl", georgia: "ga", hawaii: "hi", idaho: "id", illinois: "il", indiana: "in", iowa: "ia", kansas: "ks", kentucky: "ky", louisiana: "la", maine: "me", maryland: "md", massachusetts: "ma", michigan: "mi", minnesota: "mn", mississippi: "ms", missouri: "mo", montana: "mt", nebraska: "ne", nevada: "nv", hampshire: "nh", jersey: "nj", mexico: "nm", york: "ny", carolina: "nc", dakota: "nd", ohio: "oh", oklahoma: "ok", oregon: "or", pennsylvania: "pa", rhode: "ri", island: "ri", tennessee: "tn", texas: "tx", utah: "ut", vermont: "vt", virginia: "va", wisconsin: "wi", wyoming: "wy" };
 const hasToken = (src: string, t: string) => new RegExp(`(^|[^a-z0-9])${t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[^a-z0-9])`).test(src);
@@ -40,9 +40,24 @@ const aliased = (word: string, src: string) => {
   const st = STATES[w]; return !!st && (hasToken(src, st) || src.includes(w));
 };
 
+/** Initials of every run of 2-6 capitalised words in the source: "Amazon Web Services" gives AWS, so the abbreviation is not a new name. */
+function acronyms(source: string): Set<string> {
+  const out = new Set<string>(); const words = source.match(/[A-Za-z][A-Za-z&'-]*/g) ?? [];
+  for (let i = 0; i < words.length; i++) {
+    let ac = "";
+    for (let j = i; j < Math.min(words.length, i + 6); j++) {
+      const w = words[j]; if (/^(of|and|the|for|&)$/i.test(w) && ac) continue; if (!/^[A-Z]/.test(w)) break;
+      ac += w[0].toLowerCase(); if (ac.length >= 2) out.add(ac);
+    }
+  }
+  return out;
+}
+// A capitalised first word with an ordinary-word ending, followed by a lowercase word, is not a name ("Specific details", "Concerns about").
+const COMMON_ENDING = /^[A-Z][a-z]+(ic|ns|ty|ety|ness|ance|ence|al|ive|ous|ful|able|ible|ant|ent)$/;
+
 /** Names and numbers in `text` that do not appear in `source`. An empty list means the text is grounded. */
 export function unsupported(text: string, source: string): string[] {
-  const src = norm(source); const out: string[] = [];
+  const src = norm(source); const out: string[] = []; const initials = acronyms(source);
   for (const raw of text.match(/\d[\d,]*(?:\.\d+)?/g) ?? []) { const n = raw.replace(/,/g, ""); if (!src.replace(/,/g, "").includes(n)) out.push(raw); }
   for (const sentence of text.split(/(?<=[.!?])\s+|\n+/)) {
     const words = sentence.match(/[A-Za-z][A-Za-z.&'-]*/g) ?? [];
@@ -57,11 +72,14 @@ export function unsupported(text: string, source: string): string[] {
       const isTicker = /^[A-Z]{2,6}$/.test(word);
       // A sentence's first word is capitalised anyway: it is checked too, unless it is a common opener.
       // Ordinary first words (Reaching, Resolving, Policymakers, Announced, Separately) are not names.
-      const ordinaryOpener = /^[A-Z][a-z]+(ing|ed|ly|ers|ors|ists|ments?|ions?|ies)$/.test(word) || STARTERS.has(word.toLowerCase());
+      const nextLower = /^[a-z]/.test(words[i + 1] ?? "");
+      const ordinaryOpener = /^[A-Z][a-z]+(ing|ed|ly|ers|ors|ists|ments?|ions?|ies)$/.test(word) || STARTERS.has(word.toLowerCase()) || (COMMON_ENDING.test(word) && nextLower);
       const isName = /^[A-Z]/.test(word) && (i > 0 || isTicker || !ordinaryOpener);
       if (!isName || PLAIN.has(word.toLowerCase())) return;
       const stem = word.toLowerCase().replace(/'s$/, "").replace(/(ian|ean|an|s)$/, ""); // European ~ Europe, Tesla's ~ Tesla
-      if (!src.includes(word.toLowerCase().replace(/'s$/, "")) && !(stem.length >= 4 && src.includes(stem)) && !aliased(word, src)) out.push(word);
+      const bare = word.replace(/'s$/, "");
+      if (/^[A-Z]{2,6}$/.test(bare) && initials.has(bare.toLowerCase())) return; // an abbreviation of a name in the source (AWS)
+      if (!src.includes(bare.toLowerCase()) && !(stem.length >= 4 && src.includes(stem)) && !aliased(word, src)) out.push(word);
     });
   }
   return [...new Set(out)];
