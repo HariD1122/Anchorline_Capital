@@ -42,7 +42,8 @@ async function portfolioView(ctx: Ctx, session: string) {
 // ------------------------------------------------------------------ re-check at the open (bug 24)
 /** The 6:00 pm scores use the last completed session. At 8:15 pm IST the news has met the market, so conditions 5 and 7 are measured
  *  again: the first 15 minutes' volume against its own 20-day average, and the move since the previous close. Planned buys that fall
- *  below Grade A are dropped; Grade B signals that reach Grade A go to the rule engine like any other. Done once per signal. */
+ *  below Grade A are dropped. Nothing is added: a Grade B that would reach Grade A is logged only, because every trade must be in the
+ *  evening email. Done once per signal. */
 export async function recheckAtOpen(ctx: Ctx, session: string) {
   if (!ctx.market?.opening) return;
   const { store } = ctx; let changed = 0;
@@ -57,12 +58,13 @@ export async function recheckAtOpen(ctx: Ctx, session: string) {
     const c7 = o.gapPct == null && o.avgDollarVolume == null ? s.c7 ?? 0 : liquid && !gapped ? 10 : 0;
     const total = (s.c1 ?? 0) + (s.c2 ?? 0) + (s.c3 ?? 0) + (s.c4 ?? 0) + c5 + (s.c6 ?? 0) + c7 + (s.c8 ?? 0);
     const grade = (s.c1 ?? 0) > 0 && (s.c2 ?? 0) > 0 ? gradeFor(total, s.c1 ?? 0, s.c2 ?? 0) : "C";
+    const detail = { ticker: s.ticker, from: s.total, to: total, grade, gapPct: o.gapPct, openVolumeRatio: o.volumeRatio };
+    // Only a buy that was in the emailed plan can be placed: the re-check may remove a planned buy, never add one.
+    if (s.decision === "watch") { await store.audit("orders", grade === "A" ? "would reach Grade A at the open; not in the emailed plan, so watch only" : "re-checked at the open (watch)", detail); continue; }
     const patch: Partial<SignalRow> = { c5, c7, total, grade };
-    if (s.decision === "planned" && grade !== "A") patch.decision = "rejected";
-    if (s.decision === "watch" && grade === "A") patch.decision = "planned";
+    if (grade !== "A") patch.decision = "rejected";
     if (c5 !== s.c5 || c7 !== s.c7) { await store.updateSignal(s.id, patch); changed++; }
-    await store.audit("orders", patch.decision === "rejected" ? "dropped at the open: no longer Grade A" : patch.decision === "planned" ? "reached Grade A at the open" : "re-checked at the open",
-      { ticker: s.ticker, from: s.total, to: total, grade, gapPct: o.gapPct, openVolumeRatio: o.volumeRatio });
+    await store.audit("orders", patch.decision === "rejected" ? "dropped at the open: no longer Grade A" : "re-checked at the open", detail);
   }
   await store.setSetting("open_recheck", { session, ids: [...done] });
   return { changed };

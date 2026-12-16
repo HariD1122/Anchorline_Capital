@@ -116,16 +116,17 @@ test("bug 25: a broker refusal closes that order cleanly and the next buy still 
   assert.ok(store.auditLog.some((a) => a.action === "broker refused the order"));
 });
 
-test("bug 24: at the open, a planned buy that already jumped over 8% is dropped; a Grade B with an opening volume spike becomes Grade A", async () => {
+test("bug 24: at the open, a planned buy that already jumped over 8% is dropped; a Grade B is never promoted (only emailed buys trade)", async () => {
   const broker = new FakeBroker(100_000, cal); const store = new MemoryStore();
-  broker.setPrice("JUMP", 50); broker.setPrice("SPIKE", 30);
-  store.signalsList.push(sig({ ticker: "JUMP", total: 78 }), sig({ ticker: "SPIKE", c3: 8, c4: 5, c5: 0, total: 66, grade: "B", decision: "watch" }));
+  broker.setPrice("JUMP", 50); broker.setPrice("SPIKE", 30); broker.setPrice("KEEP", 20);
+  store.signalsList.push(sig({ ticker: "JUMP", total: 78 }), sig({ ticker: "KEEP", total: 78 }), sig({ ticker: "SPIKE", c3: 8, c4: 5, c5: 0, total: 66, grade: "B", decision: "watch" }));
   const market = { opening: async (t: string) => t === "JUMP" ? { gapPct: 0.12, volumeRatio: 1, avgDollarVolume: 5e8, last: 50 } : { gapPct: 0.02, volumeRatio: 2.5, avgDollarVolume: 5e8, last: 30 } };
   await runOrders({ store, broker, cal, now: new Date(AT), market } as Ctx);
   const jump = store.signalsList.find((s) => s.ticker === "JUMP")!; const spike = store.signalsList.find((s) => s.ticker === "SPIKE")!;
   assert.equal(jump.c7, 0); assert.equal(jump.total, 68); assert.equal(jump.decision, "rejected");
-  assert.equal(spike.c5, 10); assert.equal(spike.total, 76); assert.equal(spike.grade, "A"); assert.equal(spike.decision, "ordered");
-  assert.deepEqual(broker.orders.map((o) => o.symbol), ["SPIKE"]);
+  assert.equal(spike.decision, "watch"); assert.equal(spike.total, 66); assert.equal(spike.grade, "B");
+  assert.ok(store.auditLog.some((a) => a.action.startsWith("would reach Grade A at the open")));
+  assert.deepEqual(broker.orders.map((o) => o.symbol), ["KEEP"]);
   const before = store.auditLog.length; await recheckAtOpen({ store, broker, cal, now: new Date(AT), market } as Ctx, "2026-12-16");
   assert.ok(!store.auditLog.slice(before).some((a) => a.action.includes("open")), "each signal is re-checked once");
 });

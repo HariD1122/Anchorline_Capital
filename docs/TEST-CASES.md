@@ -135,6 +135,7 @@ Every test run on the build before the pilot (16–30 Dec 2026). Tests 1–73 ru
 | 29 | Yahoo per-company feeds carry other companies' upgrades (Nestle story counted for Unilever) | ✅ Fixed: the upgrade must name the company |
 | 30 | A long 8-K matched a story on common words only (ORCL earnings 8-K vs AI-chip lease story) | ✅ Fixed: the 8-K must also contain the story's numbers and names |
 | 31 | During market hours today's partial bar was read as a completed day | ✅ Fixed: only completed sessions are used for checks 5 and 7 |
+| 32 | Open re-check promoted Grade B stocks to buys that were not in the email (16 Dec: RSVR bought instead of the emailed MRVL) | ✅ Fixed: the re-check can only remove a planned buy, never add one |
 
 ## First real run (16 Dec)
 | # | Test name | Description | Result |
@@ -157,7 +158,7 @@ Every test run on the build before the pilot (16–30 Dec 2026). Tests 1–73 ru
 | 108 | FIX-NewsCoverage | Older company news survives the cap; live check: 150 companies over 14 h (was 1 h) | ✅ Pass |
 | 109 | FIX-GroundingAlarms | AWS and ordinary openers pass; invented names and numbers still caught | ✅ Pass |
 | 110 | FIX-OrderRefused | A refused order closes cleanly; next buy placed | ✅ Pass |
-| 111 | FIX-OpenRecheck | Planned buy up 12% at the open is dropped; B with opening volume spike becomes A; once per signal | ✅ Pass |
+| 111 | FIX-OpenRecheck | Planned buy up 12% at the open is dropped; a Grade B is never promoted; once per signal | ✅ Pass |
 | 112 | FIX-PartFill | Part-filled buy opens the trade at once | ✅ Pass |
 | 113 | REPLAY-16Dec | Today's 150 real items through the fixed code, in memory: UNH 78 A, ORCL 71 A, ADBE 71 A; 4 wrong tickers dropped | ✅ Pass |
 
