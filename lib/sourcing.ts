@@ -57,7 +57,7 @@ async function secTickerMap(f: typeof fetch, ua: string): Promise<Map<number, st
 /** One failing source never stops the others: each is fetched in its own try/catch and reported. */
 export async function fetchAll(sources: SourceRow[], now: Date, f: typeof fetch = fetch, env: Record<string, string | undefined> = process.env): Promise<FetchResult> {
   const items: RawItem[] = []; const errors: FetchResult["errors"] = [];
-  const secUa = env.SEC_USER_AGENT ?? "Anchorline Capital";
+  const secUa = (env.SEC_USER_AGENT ?? "Anchorline Capital").trim().replace(/^"(.*)"$/, "$1"); // a quoted setting is sent without the quotes
   await Promise.all(sources.filter((s) => s.active).map(async (s) => {
     try {
       if (!s.feed_url) throw new Error("no feed configured");
