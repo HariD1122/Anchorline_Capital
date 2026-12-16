@@ -34,6 +34,12 @@ test("bug 19: wrong-company tickers are dropped; right ones pass (real 16 Dec ca
     ["GM", "General Motors", "General Motors Company"], ["DIS", "Disney", "The Walt Disney Company"], ["GOOGL", "Google", "Alphabet Inc. Class A Common Stock"], ["AEP", "American Electric Power", "American Electric Power Company, Inc."], ["ESLT", "Elbit Systems", "Elbit Systems Ltd. Ordinary Shares"]])
     assert.equal(checkTicker(t, story, "x", NYSE(listed)).ok, true, `${t} ${story}`);
   assert.equal(namesMatch("American Express", "American Electric Power Company, Inc.", "AEP"), false);
+  // bug 33 (16 Dec re-run): accents and a generic first word no longer drop the right company
+  assert.equal(checkTicker("MDLZ", "Mondelēz International", "x", NYSE("Mondelez International, Inc. Class A Common Stock")).ok, true);
+  assert.equal(checkTicker("PHG", "Royal Philips", "x", NYSE("KONINKLIJKE PHILIPS  N.V.")).ok, true);
+  assert.equal(checkTicker("KIE", "Kier Group plc", "x", NYSE("State Street SPDR S&P Insurance ETF")).ok, false);
+  assert.equal(checkTicker("AIR", "Air New Zealand", "x", NYSE("AAR Corp.")).ok, false);
+  assert.equal(checkTicker("PIPR", "Anthropic, PBC", "x", NYSE("Piper Sandler Companies")).ok, false);
 });
 
 test("bug 17: an 8-K confirms only when its text reports the same event", () => {

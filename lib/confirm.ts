@@ -16,14 +16,15 @@ const ALIAS: Record<string, string[]> = {
   JNJ: ["johnson"], PG: ["procter"], KO: ["coca"], XOM: ["exxon", "exxonmobil"], CVX: ["chevron"], UNH: ["unitedhealthcare", "optum"], TSM: ["tsmc", "taiwan"],
 };
 
-export const nameTokens = (s: string) => s.toLowerCase().replace(/&/g, " ").replace(/'s\b/g, "").replace(/[^a-z0-9 ]/g, " ").split(/\s+/).filter((t) => t.length >= 2 && !STOP.has(t));
+export const nameTokens = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/&/g, " ").replace(/'s\b/g, "").replace(/[^a-z0-9 ]/g, " ").split(/\s+/).filter((t) => t.length >= 2 && !STOP.has(t));
 
 /** True when the company named in the story and the listed name of the ticker are the same company. */
 export function namesMatch(storyCompany: string, listedName: string, ticker: string): boolean {
   const a = nameTokens(storyCompany); const b = nameTokens(listedName);
   if (!a.length || !b.length) return false;
   if ((ALIAS[ticker.toUpperCase()] ?? []).some((x) => a.includes(x))) return true;
-  const lead = (x: string[], y: string[]) => y.includes(x[0]) && (!GENERIC.has(x[0]) || x.length < 2 || y.length < 2 || y.includes(x[1]));
+  // The leading word must appear in the other name; if it is a generic word (Royal, American) the next word must appear instead.
+  const lead = (x: string[], y: string[]) => (GENERIC.has(x[0]) && x.length >= 2 ? y.includes(x[1]) : y.includes(x[0]));
   return lead(a, b) || lead(b, a);
 }
 
